@@ -20,7 +20,8 @@ from magpie import entities, kb_index, links, textfold
 from magpie.analytics import track
 from magpie.topics import TOPIC_SLUGS
 
-SCHEMA_VERSION = 1
+# 2: source_key drops secret and tracking parameters, so rows keyed by the old rule are rebuilt.
+SCHEMA_VERSION = 2
 BUSY_TIMEOUT = 5.0
 TOKENIZER = "porter unicode61 remove_diacritics 2"
 WEIGHTS = (8.0, 6.0, 4.0, 1.0)  # title, names, summary, body
