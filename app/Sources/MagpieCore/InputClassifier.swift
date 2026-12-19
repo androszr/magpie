@@ -1,14 +1,18 @@
 import Foundation
 
 public enum InputClassifier {
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi"]
+    /// The pipeline's own list (`docs/pipeline-contract.md`): anything else it refuses.
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm"]
 
-    /// `link` for an http(s) URL with a host, `file` for an existing video file, else nil.
+    /// `link` for an http(s) URL with a host and no whitespace inside it, `file` for an
+    /// existing video file, else nil. `URL(string:)` percent-encodes spaces, so a link
+    /// followed by words would otherwise pass as one long link.
     public static func classify(_ text: String, fileExists: (String) -> Bool) -> InputKind? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {
             if scheme == "http" || scheme == "https" {
+                guard !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
                 return (url.host?.isEmpty == false) ? .link : nil
             }
             if scheme == "file" {

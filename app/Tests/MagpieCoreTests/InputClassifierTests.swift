@@ -34,6 +34,15 @@ final class InputClassifierTests: XCTestCase {
         XCTAssertNil(InputClassifier.classify("/Users/me/gone.mov", fileExists: { _ in false }))
     }
 
+    func testLinkFollowedByWordsIsNil() {
+        XCTAssertNil(InputClassifier.classify("https://example.com/a and some notes", fileExists: { _ in false }))
+        XCTAssertNil(InputClassifier.classify("https://example.com/a\nmore", fileExists: { _ in false }))
+    }
+
+    func testAviIsNilBecauseThePipelineRefusesIt() {
+        XCTAssertNil(InputClassifier.classify("/Users/me/clip.avi", fileExists: { _ in true }))
+    }
+
     func testNormalizeTurnsFileURLIntoPath() {
         XCTAssertEqual(InputClassifier.normalize("  file:///Users/me/a%20clip.mov "), "/Users/me/a clip.mov")
         XCTAssertEqual(InputClassifier.normalize(" https://a.b/c "), "https://a.b/c")
