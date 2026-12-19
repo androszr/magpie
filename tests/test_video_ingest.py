@@ -126,7 +126,10 @@ class HappyPathTests(Base):
         side = Path(res.note_path).with_name(stem + ".transcript.md")
         self.assertRegex(side.read_text(), r"(?m)^\[00:01\] Hello")
         thumbs = os.listdir(os.path.join(self.kb, "notes", stem + "-frames"))
-        self.assertTrue(0 < len(thumbs) <= 6)
+        self.assertTrue(thumbs)
+        self.assertIn("## Every frame", text)
+        for name in thumbs:  # every cut frame is kept and shown in order
+            self.assertIn("%s-frames/%s)" % (stem, name), text)
         self.assertEqual(self.leftovers(), [])
         self.assertEqual(prog.stages, ["transcribing", "cutting_frames", "understanding",
                                        "filing", "done"])

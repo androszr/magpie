@@ -6,7 +6,7 @@ First use the Read tool to open EVERY frame file listed below, one by one, and l
 Do not guess what a frame shows: read it. Then answer with the one JSON object described
 above, with ONE more key:
 
-- "visual_notes": array of 3 to 12 objects {"frame": "<frame file name exactly as listed>",
+- "visual_notes": array of 3 to 24 objects {"frame": "<frame file name exactly as listed>",
   "observation": "<one or two plain sentences saying what is really on screen in that frame
   and why it matters: slides, diagrams, demos, people, text you can read>"}. Cite only frames
   from the list below, and only what you actually saw. Do not repeat what the transcript

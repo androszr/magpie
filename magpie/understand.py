@@ -12,6 +12,8 @@ from magpie.kb import TOPICS
 
 MAX_CLAUDE_CHARS = 300_000
 CLAUDE_TIMEOUT = 300
+# The video pass opens up to frames.LOOK_FRAMES pictures before it answers.
+VIDEO_TIMEOUT = 900
 START = "<<<ARTICLE_TEXT_START>>>"
 END = "<<<ARTICLE_TEXT_END>>>"
 
@@ -367,7 +369,7 @@ def understand_video(context: str, meta: Dict[str, Any], frames: Sequence[Tuple[
         with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
             try:
                 if names:
-                    res = claude.run(prompt, add_dirs=[frames_dir], timeout=CLAUDE_TIMEOUT, cwd=cwd)
+                    res = claude.run(prompt, add_dirs=[frames_dir], timeout=VIDEO_TIMEOUT, cwd=cwd)
                 else:
                     res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
             except ClaudeError:
