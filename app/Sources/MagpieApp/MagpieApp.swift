@@ -20,7 +20,8 @@ enum AppContext {
     static let library: LibraryStore = {
         let library = LibraryStore(
             runner: ProcessLibraryRunner(), opener: WorkspaceNoteOpener(),
-            openWeb: { NSWorkspace.shared.open($0) }, defaults: .standard
+            openWeb: { NSWorkspace.shared.open($0) }, defaults: .standard,
+            askHistory: AskHistory()
         )
         return library
     }()

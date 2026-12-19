@@ -237,8 +237,9 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   only the latest generation lands; a question runs only on Return, one at a time. No web view:
   `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
-  reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
+  reads note files itself (at most 2 MB). Models decode tolerantly. Seven `library_*` events,
   local only, never a query, question, title or path.
+  Ask history (plan `library-ask-clear-and-history`, 2026-12-19): answered questions and digests are kept, newest first, at most 200, in `~/Library/Application Support/Magpie/ask-history.json` (`MAGPIE_ASK_HISTORY`), shape `{"schema":1,"entries":[...]}`, 0600, decoded per entry with unknown keys kept on save; `AskHistory` in MagpieCore.
 
 The contract is `docs/pipeline-contract.md`.
 
