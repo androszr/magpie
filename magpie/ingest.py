@@ -11,7 +11,8 @@ from urllib.parse import urlparse
 from magpie.progress import ERRORS, Emitter, Result
 
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com",
-                 "music.youtube.com", "youtu.be")
+                 "music.youtube.com", "youtu.be", "youtube-nocookie.com",
+                 "www.youtube-nocookie.com")
 VIDEO_SUFFIXES = (".mp4", ".mov", ".m4v", ".mkv", ".webm")
 KINDS = ("article", "video", None)
 
@@ -30,6 +31,8 @@ def classify_source(s: str) -> Tuple[Optional[str], Optional[str]]:
     if parsed.scheme in ("http", "https") and parsed.netloc:
         host = (parsed.hostname or "").lower()
         return ("video" if host in YOUTUBE_HOSTS else "article"), None
+    if "://" in s and parsed.scheme != "file":
+        return None, "bad_url"
     if "://" in s or (parsed.scheme and not os.path.exists(os.path.expanduser(s))
                       and "/" not in s and not s.startswith("~")):
         return None, "unsupported_input"
@@ -83,3 +86,11 @@ def _result_problem(r) -> Optional[str]:
     if r.status == "failed":
         return None if r.error in ERRORS else "an unknown error reason %r" % (r.error,)
     return "an unknown status %r" % (r.status,)
+
+
+def _register_defaults() -> None:
+    from magpie import article
+    register("article", article.ingest_article)
+
+
+_register_defaults()

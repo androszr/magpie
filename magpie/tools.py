@@ -15,7 +15,7 @@ class ToolError(Exception):
         self.reason = reason
 
 
-def default_runner(argv, *, input=None, timeout=None, env=None):
+def default_runner(argv, *, input=None, timeout=None, env=None, cwd=None):
     return subprocess.run(
         list(argv),
         input=input,
@@ -23,6 +23,7 @@ def default_runner(argv, *, input=None, timeout=None, env=None):
         text=True,
         timeout=timeout,
         env=env,
+        cwd=cwd,
         check=False,
     )
 

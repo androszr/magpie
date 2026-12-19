@@ -24,6 +24,16 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(call["input"], "the prompt")
         self.assertEqual(call["timeout"], 900)
 
+    def test_no_tools_argv_blocks_builtin_tools_mcp_and_prompts(self):
+        runner = FakeRunner(completed(ok_stdout()))
+        SubprocessClaude(runner=runner).run("p", no_tools=True, cwd="/empty")
+        argv = runner.calls[0]["argv"]
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
+        self.assertNotIn("--allowed-tools", argv)
+        self.assertEqual(runner.calls[0]["cwd"], "/empty")
+
     def test_add_dir_per_dir(self):
         runner = FakeRunner(completed(ok_stdout()))
         SubprocessClaude(runner=runner).run("p", add_dirs=["/a", "/b"])

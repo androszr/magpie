@@ -67,6 +67,15 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   the provider in script mode under Deno, cloned at the plugin's tag into
   `~/Library/Application Support/Magpie/tools/`; the pinned version
   `BGUTIL_VERSION` lives in `scripts/bootstrap.sh` and `magpie/toolpath.py`.
+- Article pipeline (plan `goals/2026-12-19-magpie-foundation/plans/03-article.md`,
+  2026-12-19): `magpie.article.ingest_article` (registered for `article`) runs
+  `magpie.fetch` (the only module allowed to touch the network: http(s) only,
+  address guard re-checked on every redirect hop, 5 MB / 20 s caps, verified
+  TLS, `/usr/bin/curl` hop-by-hop fallback on a cert-chain failure, never
+  unverified) then `magpie.extract` (trafilatura via `find_tool`, stdlib
+  fallback), then `magpie.understand` (mission + `prompts/understand.md`, Claude
+  with no tools and an empty cwd, JSON validated and repaired in code, one
+  retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - `app/` (step 09) runs `bin/magpie ingest ... --json` and parses stdout.
@@ -102,8 +111,9 @@ coding.
    `subprocess`; claude, yt-dlp, ffmpeg, mw, the extractor and curl run through
    it; no test runs a real tool, the network, the real `~/Magpie` folder or the
    real claude CLI. *(tests/test_hermetic.py, verifier grep)*
-3. **Nothing leaves the Mac.** No module in `magpie/` imports `urllib.request`,
-   `http.client`, `socket`, `ssl` or `smtplib`; network happens only inside the
+3. **Nothing leaves the Mac.** No module in `magpie/` except `magpie/fetch.py`
+   (the single guarded page fetch) imports `urllib.request`, `http.client`,
+   `socket`, `ssl` or `smtplib`; other network happens only inside the
    named local tools; nothing is uploaded or posted; MacWhisper cloud engines
    are never selected; Claude runs only as the Mac's CLI, never with an API key
    or the SDK. *(test_hermetic, security reviewer)*

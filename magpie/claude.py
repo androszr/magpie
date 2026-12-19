@@ -40,17 +40,24 @@ class SubprocessClaude:
         self.executable = executable
         self.runner = runner
 
-    def argv(self, add_dirs=()):
-        argv = [self.executable, "-p", "--output-format", "json",
-                "--allowed-tools", "Read"]
+    def argv(self, add_dirs=(), no_tools=False):
+        argv = [self.executable, "-p", "--output-format", "json"]
+        if no_tools:
+            # no built-in tools, no MCP servers from user config, nobody to answer a prompt
+            argv += ["--tools", "", "--strict-mcp-config", "--permission-prompts", "none"]
+        else:
+            argv += ["--allowed-tools", "Read"]
         for d in add_dirs:
             argv += ["--add-dir", str(d)]
         return argv
 
-    def run(self, prompt, *, add_dirs=(), timeout=900) -> ClaudeResult:
+    def run(self, prompt, *, add_dirs=(), timeout=900, cwd=None,
+            no_tools=False) -> ClaudeResult:
+        """cwd and no_tools are for untrusted text: an empty folder, no tools at all."""
+        extra = {"cwd": str(cwd)} if cwd is not None else {}
         try:
-            proc = self.runner(self.argv(add_dirs), input=prompt,
-                               timeout=timeout, env=child_env())
+            proc = self.runner(self.argv(add_dirs, no_tools), input=prompt,
+                               timeout=timeout, env=child_env(), **extra)
         except FileNotFoundError:
             raise ClaudeError("missing")
         except TimeoutExpired:

@@ -62,8 +62,11 @@ class HermeticTests(unittest.TestCase):
             else:
                 self.assertNotIn("subprocess", names, str(f))
 
-    def test_no_network_modules(self):
+    def test_no_network_modules_outside_fetch(self):
+        # fetch.py is the one door to the network (a guarded, capped page fetch).
         for f in FILES:
+            if f.name == "fetch.py":
+                continue
             for name in imports(ast.parse(f.read_text(encoding="utf-8"))):
                 for banned in BANNED:
                     self.assertFalse(name == banned or name.startswith(banned + "."),

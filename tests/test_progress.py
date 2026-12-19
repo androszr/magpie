@@ -18,7 +18,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(STAGES[0], "queued")
         self.assertEqual(STAGES[-1], "done")
         self.assertIn("not_implemented", ERRORS)
-        self.assertEqual(len(ERRORS), 11)
+        self.assertEqual(len(ERRORS), 18)
 
     def test_progress_line_shape(self):
         out = io.StringIO()
