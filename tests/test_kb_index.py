@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import tempfile
@@ -247,9 +248,57 @@ class KbLinksTest(unittest.TestCase):
                     checked += 1
             self.assertGreater(checked, 15)
 
+class PlantedMarkupTests(unittest.TestCase):
+    def test_index_and_topic_pages_show_planted_markup_as_text_and_rebuild_is_stable(self):
+        from tests.test_mdsafe import P, assert_inert
+        with tempfile.TemporaryDirectory() as d:
+            kb.write_note(d, kb.Note(title=P, source="https://example.com/a", kind="article",
+                                     ingested=date(2026, 6, 1), topics=["automation"], summary=P,
+                                     why_it_matters="W.", key_points=["k"], source_details=["d"]))
+            put(d, "2026-06-02-hand.md",
+                '---\ntitle: %s\nsummary: %s\nkind: "article"\ningested: "2026-06-02"\n'
+                'topics: ["automation"]\n---\n\n# Hand\n' % (json.dumps(P), json.dumps(P)))
+            kb_index.rebuild(d)
+            index = Path(d, "index.md").read_text(encoding="utf-8")
+            topic = Path(d, "topics", "automation.md").read_text(encoding="utf-8")
+            assert_inert(self, index)
+            assert_inert(self, topic)
+            self.assertIn("(notes/2026-06-02-hand.md)", index)
+            again = kb_index.rebuild(d)
+            self.assertEqual(again.changed, [])
+            self.assertEqual(Path(d, "index.md").read_text(encoding="utf-8"), index)
+            self.assertEqual(Path(d, "topics", "automation.md").read_text(encoding="utf-8"), topic)
+
+    def test_entity_names_are_plain_text_in_entity_pages_and_related_blocks(self):
+        from tests.test_mdsafe import P, assert_inert
+        with tempfile.TemporaryDirectory() as d:
+            for n, day in (("One", date(2026, 6, 1)), ("Two", date(2026, 6, 2))):
+                kb.write_note(d, kb.Note(title=n, source="https://example.com/" + n, kind="article",
+                                         ingested=day, topics=["automation"], summary="S.",
+                                         why_it_matters="W.", key_points=["k"], vendors=[P]))
+            kb_index.rebuild(d)
+            pages = [p for p in Path(d).rglob("*.md")]
+            self.assertTrue(any(p.parent.name == "entities" for p in pages))
+            for p in pages:
+                assert_inert(self, p.read_text(encoding="utf-8"))
+            before = {p: p.read_text(encoding="utf-8") for p in pages}
+            self.assertEqual(kb_index.rebuild(d).changed, [])
+            for p, text in before.items():
+                self.assertEqual(p.read_text(encoding="utf-8"), text)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TopicNameEscapeTests(unittest.TestCase):
+    def test_note_topics_block_escapes_a_named_topic(self):
+        from magpie import topics as topics_mod
+        prof = topics_mod.added_profile("b1", "Odd", "About.", [
+            topics_mod.Topic("c-plus", "C[++] <tips>", "d")])
+        with topics_mod.using(prof):
+            block = kb_index.render_note_topics_block(["c-plus"])
+        self.assertIn("- [C\\[++\\] \\<tips\\>](../topics/c-plus.md)", block)
 
 
 class RobustnessTests(unittest.TestCase):

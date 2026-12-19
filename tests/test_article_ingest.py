@@ -13,6 +13,7 @@ from magpie.claude import ClaudeError
 from magpie.fetch import FetchError, Page
 
 from tests.fakes import FakeClaude
+from tests.test_mdsafe import P, assert_inert
 
 FIX = Path(__file__).parent / "fixtures" / "articles"
 URL = "https://news.example/open-models"
@@ -310,6 +311,25 @@ class AnalyticsTests(Base):
         for n, b in ((1, "lt5k"), (5_000, "5k_20k"), (20_000, "20k_100k"), (100_000, "100k_300k"),
                      (300_000, "100k_300k"), (300_001, "gt300k")):
             self.assertEqual(article._bucket(n), b)
+
+class PlantedMarkupTests(Base):
+    def test_planted_markup_is_plain_text_in_note_and_source(self):
+        answer = json.dumps({"title": "Open models", "summary": P,
+                             "why_it_matters": "Fine.", "key_points": [P, "two"],
+                             "topics": ["costs-and-invoices"]})
+        page = page_of("simple.html")
+        page = Page(page.url_final, page.status, page.content_type, page.charset,
+                    page.html.replace("Ann Writer", "Ann <img src=https://evil/a.png>"))
+        self.wire(Fetcher(page), FakeClaude(answer))
+        code, _, _ = run("ingest", URL, "--kb", self.kb, "--json")
+        self.assertEqual(code, 0)
+        text = self.notes()[0].read_text(encoding="utf-8")
+        assert_inert(self, text)
+        self.assertIn("\\<img src=https://evil/a.png\\>", text)
+        self.assertIn("see !\\[x\\](https://evil/p.png)", text)
+        source = next((Path(self.kb) / "notes").glob("*.source.md")).read_text(encoding="utf-8")
+        assert_inert(self, source)
+        self.assertIn("[Back to the note]", source)
 
 
 if __name__ == "__main__":

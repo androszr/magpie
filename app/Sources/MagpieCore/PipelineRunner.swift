@@ -19,7 +19,19 @@ public final class PipelineHandle {
 }
 
 public protocol PipelineLaunching {
-    func launch(input: String, onEvent: @escaping (PipelineEvent) -> Void, onExit: @escaping (Int32, Bool, String) -> Void) throws -> PipelineHandle
+    /// `base`: the knowledge base's id, passed as `--base`; nil runs on the current one.
+    func launch(input: String, base: String?, onEvent: @escaping (PipelineEvent) -> Void, onExit: @escaping (Int32, Bool, String) -> Void) throws -> PipelineHandle
+}
+
+extension PipelineLaunching {
+    public func launch(input: String, onEvent: @escaping (PipelineEvent) -> Void, onExit: @escaping (Int32, Bool, String) -> Void) throws -> PipelineHandle {
+        try launch(input: input, base: nil, onEvent: onEvent, onExit: onExit)
+    }
+}
+
+/// `magpie ingest <input> --json [--base <id>]`.
+public func ingestArguments(input: String, base: String?) -> [String] {
+    ["ingest", input, "--json"] + (base.map { ["--base=\($0)"] } ?? [])
 }
 
 private final class Locked<T> {
@@ -32,7 +44,7 @@ private final class Locked<T> {
     }
 }
 
-/// Runs `bin/magpie ingest <input> --json` as a child process.
+/// Runs `bin/magpie ingest <input> --json [--base <id>]` as a child process.
 public final class ProcessPipelineRunner: PipelineLaunching {
     private let environment: [String: String]
     private let defaults: UserDefaults
@@ -48,7 +60,7 @@ public final class ProcessPipelineRunner: PipelineLaunching {
         self.infoPlistPath = infoPlistPath
     }
 
-    public func launch(input: String, onEvent: @escaping (PipelineEvent) -> Void, onExit: @escaping (Int32, Bool, String) -> Void) throws -> PipelineHandle {
+    public func launch(input: String, base: String?, onEvent: @escaping (PipelineEvent) -> Void, onExit: @escaping (Int32, Bool, String) -> Void) throws -> PipelineHandle {
         let command = PipelineLocator.resolve(environment: environment, defaults: defaults, infoPlistPath: infoPlistPath)
         guard FileManager.default.isExecutableFile(atPath: command) else { throw PipelineError.pipelineMissing }
 
@@ -57,7 +69,7 @@ public final class ProcessPipelineRunner: PipelineLaunching {
 
         let process = Process()
         process.executableURL = commandURL
-        process.arguments = ["ingest", input, "--json"]
+        process.arguments = ingestArguments(input: input, base: base)
         process.environment = PipelineLocator.environment(base: environment)
         process.currentDirectoryURL = repoRoot
         let out = Pipe(), err = Pipe()

@@ -8,7 +8,7 @@ from urllib.parse import urldefrag
 
 from magpie import extract as extract_mod
 from magpie import fetch as fetch_mod
-from magpie import entities, kb, links, toolpath, understand as understand_mod
+from magpie import entities, kb, links, mdsafe, toolpath, understand as understand_mod
 from magpie.analytics import track
 from magpie.claude import SubprocessClaude
 from magpie.progress import Emitter, Result
@@ -112,7 +112,8 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
         title = u.title
 
         def source_file(stem: str) -> str:
-            return "# Source text: %s\n\n[Back to the note](%s.md)\n\n%s\n" % (title, stem, full_text)
+            return ("# Source text: %s\n\n[Back to the note](%s.md)\n\n%s\n"
+                    % (mdsafe.escape(title), stem, mdsafe.escape(full_text)))
 
         saved: List[str] = []
         path = kb.write_note(kb_dir, note, side_files={kb.SOURCE_SUFFIX: source_file},

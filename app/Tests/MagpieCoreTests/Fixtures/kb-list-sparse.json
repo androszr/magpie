@@ -1,0 +1,6 @@
+{"bases": [
+  {"id": "ai-corporate", "name": "AI Corporate", "path": "/kb"},
+  {"id": "no-name", "path": "/x"},
+  "not an object",
+  {"id": "garden", "name": "Garden", "path": "/garden", "topics": [{"name": "no slug"}, {"slug": "beds"}]}
+]}
