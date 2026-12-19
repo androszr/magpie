@@ -57,7 +57,19 @@ public final class JobsStore: ObservableObject {
             prefilled = false
             return false
         }
-        draft = InputClassifier.normalize(text)
+        let input = InputClassifier.normalize(text)
+        // The clipboard still holds what was just sent: offering it again on every open
+        // invites a duplicate ingest. A failed job's input is offered, so a retry is one key.
+        let alreadySent = jobs.contains { job in
+            guard job.input == input else { return false }
+            if case .failed = job.state { return false }
+            return true
+        }
+        guard !alreadySent else {
+            prefilled = false
+            return false
+        }
+        draft = input
         prefilled = true
         return true
     }

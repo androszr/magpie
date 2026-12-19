@@ -74,6 +74,23 @@ final class JobsStoreTests: XCTestCase {
         XCTAssertEqual(s.draft, "https://typed.example")
     }
 
+    func testPrefillSkipsALinkAlreadySentButOffersAFailedOneAgain() {
+        let s = makeStore()
+        XCTAssertTrue(s.prefill(from: "https://example.com/a"))
+        s.ingest()
+        XCTAssertEqual(s.draft, "")
+        XCTAssertFalse(s.prefill(from: "https://example.com/a"), "a running job's link is not offered again")
+        launcher.launches[0].onEvent(okResult("/kb/a.md"))
+        launcher.launches[0].onExit(0, false, "")
+        XCTAssertFalse(s.prefill(from: " https://example.com/a "), "nor a finished one's")
+        XCTAssertEqual(s.draft, "")
+
+        XCTAssertTrue(s.prefill(from: "https://example.com/b"))
+        s.ingest()
+        launcher.launches[1].onExit(1, false, "")
+        XCTAssertTrue(s.prefill(from: "https://example.com/b"), "a failed job's link is offered for a retry")
+    }
+
     func testCopiedVideoFileFillsBox() {
         existing = ["/Users/me/clip.mp4"]
         let s = makeStore()
