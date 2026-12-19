@@ -74,7 +74,14 @@ public enum SearchHighlight {
 public struct NoteImage: Equatable {
     public let alt: String
     public let target: String
-    public init(alt: String, target: String) { self.alt = alt; self.target = target }
+    /// Where the picture sits in the note's blocks: the same file can be drawn twice (a video
+    /// note's "What the video shows" and its "Every frame" timeline), so the block, not the
+    /// file, says which one was clicked.
+    public let block: Int
+    public let inEveryFrame: Bool
+    public init(alt: String, target: String, block: Int = 0, inEveryFrame: Bool = false) {
+        self.alt = alt; self.target = target; self.block = block; self.inEveryFrame = inEveryFrame
+    }
 }
 
 /// The pictures of one note in reading order, and stepping through them.
@@ -83,12 +90,20 @@ public enum NoteImages {
 
     /// Body pictures first, then the folded `## Every frame` ones (the order the reader draws them).
     public static func gallery(_ blocks: [NoteBlock]) -> [NoteImage] {
-        let (body, frames) = splitEveryFrame(blocks)
-        return (images(body) + images(frames))
+        let frames = everyFrameRange(blocks)
+        var body: [NoteImage] = [], folded: [NoteImage] = []
+        for (i, block) in blocks.enumerated() {
+            guard case .image(let alt, let target) = block, isLocal(target) else { continue }
+            let inFrames = frames?.contains(i) ?? false
+            let item = NoteImage(alt: alt, target: target, block: i, inEveryFrame: inFrames)
+            if inFrames { folded.append(item) } else { body.append(item) }
+        }
+        return body + folded
     }
 
-    public static func index(of target: String, in gallery: [NoteImage]) -> Int? {
-        gallery.firstIndex { $0.target == target }
+    /// The gallery position of the picture drawn by block `block`.
+    public static func index(ofBlock block: Int, in gallery: [NoteImage]) -> Int? {
+        gallery.firstIndex { $0.block == block }
     }
 
     public static func step(_ index: Int, by delta: Int, count: Int) -> Int {
@@ -96,29 +111,22 @@ public enum NoteImages {
         return min(max(index + delta, 0), count - 1)
     }
 
-    private static func images(_ blocks: [NoteBlock]) -> [NoteImage] {
-        blocks.compactMap { block in
-            if case .image(let alt, let target) = block, isLocal(target) { return NoteImage(alt: alt, target: target) }
-            return nil
-        }
-    }
-
-    /// The `## Every frame` section: from that level-2 heading to the next heading of level 2 or
-    /// less (or the end). Private so it never collides with a `NoteDocument.splitFrames`.
-    private static func splitEveryFrame(_ blocks: [NoteBlock]) -> (body: [NoteBlock], frames: [NoteBlock]) {
+    /// The `## Every frame` section's blocks: after that level-2 heading up to the next heading
+    /// of level 2 or less (or the end). Nil when the note has no such section.
+    private static func everyFrameRange(_ blocks: [NoteBlock]) -> Range<Int>? {
         let start = blocks.firstIndex { block in
             if case .heading(2, let inlines) = block {
                 return NoteDocument.plainText(inlines).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "every frame"
             }
             return false
         }
-        guard let s = start else { return (blocks, []) }
+        guard let s = start else { return nil }
         var end = blocks.count
         var i = s + 1
         while i < blocks.count {
             if case .heading(let level, _) = blocks[i], level <= 2 { end = i; break }
             i += 1
         }
-        return (Array(blocks[..<s]) + Array(blocks[end...]), Array(blocks[(s + 1)..<end]))
+        return (s + 1)..<end
     }
 }

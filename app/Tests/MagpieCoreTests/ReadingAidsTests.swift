@@ -51,10 +51,15 @@ final class ReadingAidsTests: XCTestCase {
         let blocks: [NoteBlock] = [img("a.jpg"), h(2, "Every frame"), img("f1.jpg"), h(2, "Notes"), img("b.jpg")]
         XCTAssertEqual(NoteImages.gallery(blocks).map(\.target), ["a.jpg", "b.jpg", "f1.jpg"])
     }
-    func testIndexOf() {
-        let g = [NoteImage(alt: "", target: "a"), NoteImage(alt: "", target: "b")]
-        XCTAssertEqual(NoteImages.index(of: "b", in: g), 1)
-        XCTAssertNil(NoteImages.index(of: "c", in: g))
+    func testSameFileTwiceKeepsWhichBlockWasClicked() {
+        // A video note draws an observed frame under "What the video shows" and again in "Every frame".
+        let blocks: [NoteBlock] = [h(2, "What the video shows"), img("f1.jpg"), h(2, "Every frame"), img("f0.jpg"), img("f1.jpg"), h(2, "Source details")]
+        let g = NoteImages.gallery(blocks)
+        XCTAssertEqual(g.map(\.target), ["f1.jpg", "f0.jpg", "f1.jpg"])
+        XCTAssertEqual(g.map(\.inEveryFrame), [false, true, true])
+        XCTAssertEqual(NoteImages.index(ofBlock: 1, in: g), 0)
+        XCTAssertEqual(NoteImages.index(ofBlock: 4, in: g), 2)
+        XCTAssertNil(NoteImages.index(ofBlock: 0, in: g))
     }
     func testStepClamps() {
         XCTAssertEqual(NoteImages.step(0, by: -1, count: 3), 0)

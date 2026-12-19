@@ -20,8 +20,8 @@ struct LibraryNoteView: View {
                     // Lazy: a long video note holds hundreds of frames; only the visible ones load.
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if let message = library.documentMessage { Text(message).foregroundStyle(.secondary) }
-                        ForEach(Array(library.documentBlocks.enumerated()), id: \.offset) { _, block in
-                            blockView(block)
+                        ForEach(Array(library.documentBlocks.enumerated()), id: \.offset) { offset, block in
+                            blockView(block, at: offset)
                         }
                         relatedSection
                     }
@@ -64,7 +64,7 @@ struct LibraryNoteView: View {
         }
     }
 
-    @ViewBuilder private func blockView(_ block: NoteBlock) -> some View {
+    @ViewBuilder private func blockView(_ block: NoteBlock, at offset: Int) -> some View {
         switch block {
         case .heading(let level, let inlines):
             Text(attributed(inlines))
@@ -79,7 +79,7 @@ struct LibraryNoteView: View {
             }
         case .image(let alt, let target):
             if let image = localImage(target) {
-                Button { enlarge(target) } label: {
+                Button { enlarge(block: offset) } label: {
                     Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 360, alignment: .leading)
                 }
                 .buttonStyle(.plain)
@@ -91,29 +91,11 @@ struct LibraryNoteView: View {
         }
     }
 
-    private func enlarge(_ target: String) {
+    private func enlarge(block: Int) {
         let gallery = NoteImages.gallery(library.documentBlocks)
-        guard let i = NoteImages.index(of: target, in: gallery) else { return }
-        // The folded frames come after every body picture; the first one marks where they start.
-        let inEvery = library.documentBlocks.contains { block in
-            if case .heading(2, let inl) = block { return NoteDocument.plainText(inl).trimmingCharacters(in: .whitespaces).lowercased() == "every frame" }
-            return false
-        } && bodyImageCount() <= i
-        library.frameEnlarged(inEveryFrame: inEvery, galleryCount: gallery.count)
+        guard let i = NoteImages.index(ofBlock: block, in: gallery) else { return }
+        library.frameEnlarged(inEveryFrame: gallery[i].inEveryFrame, galleryCount: gallery.count)
         enlarged = EnlargedFrame(index: i)
-    }
-
-    private func bodyImageCount() -> Int {
-        var n = 0
-        var inFrames = false
-        for block in library.documentBlocks {
-            if case .heading(let level, let inl) = block {
-                if level == 2 { inFrames = NoteDocument.plainText(inl).trimmingCharacters(in: .whitespaces).lowercased() == "every frame" }
-                else if level < 2 { inFrames = false }
-            }
-            if !inFrames, case .image(_, let t) = block, NoteImages.isLocal(t) { n += 1 }
-        }
-        return n
     }
 
     /// A thumbnail only from a file under the note's own folder; nothing remote is ever loaded.
