@@ -1,0 +1,127 @@
+"""The one command: ingest | doctor | settings."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+
+from magpie import doctor as doctor_mod
+from magpie import ingest as ingest_mod
+from magpie import settings as settings_mod
+from magpie.analytics import track
+from magpie.progress import Emitter, Result
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(self._stderr)
+        self._stderr.write("%s: error: %s\n" % (self.prog, message))
+        raise SystemExit(2)
+
+
+def build_parser(stdout, stderr):
+    p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
+    p._stderr = stderr
+    sub = p.add_subparsers(dest="command")
+
+    ing = sub.add_parser("ingest", help="read a link or video file and file it")
+    ing.add_argument("source")
+    ing.add_argument("--kb", default=None, help="knowledge-base folder")
+    ing.add_argument("--role", choices=["note", "baseline"], default="note")
+    ing.add_argument("--json", action="store_true", help="JSON Lines on stdout")
+
+    doc = sub.add_parser("doctor", help="check the tools Magpie needs")
+    doc.add_argument("--json", action="store_true")
+
+    st = sub.add_parser("settings", help="show or change settings")
+    st_sub = st.add_subparsers(dest="action")
+    get = st_sub.add_parser("get")
+    get.add_argument("key")
+    setp = st_sub.add_parser("set")
+    setp.add_argument("key")
+    setp.add_argument("value")
+
+    for sp in [ing, doc, st, get, setp]:
+        sp._stderr = stderr
+    return p
+
+
+def _cmd_ingest(args, stdout, stderr) -> int:
+    settings, warnings = settings_mod.load()
+    kb_dir = args.kb if args.kb else str(settings_mod.kb_dir(settings))
+    emitter = Emitter(args.json, stdout, stderr)
+    started = time.time()
+    kind, _ = ingest_mod.classify_source(args.source)
+    track("ingest_started", {"kind": kind or "unknown", "role": args.role, "json": bool(args.json)})
+    result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings)
+    result.warnings = list(warnings) + list(result.warnings)
+    emitter.result(result)
+    track("ingest_finished", {
+        "kind": result.kind or "unknown",
+        "status": result.status,
+        "error": result.error,
+        "duration_ms": int((time.time() - started) * 1000),
+        "warnings_count": len(result.warnings),
+    })
+    return 0 if result.status == "ok" else 1
+
+
+def _cmd_doctor(args, stdout, stderr) -> int:
+    settings, _ = settings_mod.load()
+    checks = doctor_mod.run_checks(settings)
+    ok = all(c.ok for c in checks)
+    if args.json:
+        stdout.write(json.dumps({"ok": ok, "checks": [c.to_dict() for c in checks]},
+                                ensure_ascii=False) + "\n")
+    else:
+        for c in checks:
+            stdout.write("%s %s: %s\n" % ("ok  " if c.ok else "FAIL", c.name, c.detail))
+    return 0 if ok else 1
+
+
+def _cmd_settings(args, stdout, stderr) -> int:
+    settings, warnings = settings_mod.load()
+    for w in warnings:
+        stderr.write("warning: %s\n" % w)
+    if args.action is None:
+        out = dict(settings)
+        out["path"] = str(settings_mod.settings_path())
+        stdout.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
+        return 0
+    if args.action == "get":
+        if args.key not in settings:
+            stderr.write("error: unknown setting: %s\n" % args.key)
+            return 2
+        stdout.write(json.dumps(settings[args.key], ensure_ascii=False) + "\n")
+        return 0
+    try:
+        value = settings_mod.set_value(args.key, args.value)
+    except ValueError as e:
+        stderr.write("error: %s\n" % e)
+        return 2
+    stdout.write(json.dumps(value, ensure_ascii=False) + "\n")
+    return 0
+
+
+def main(argv=None, stdout=None, stderr=None) -> int:
+    stdout = stdout if stdout is not None else sys.stdout
+    stderr = stderr if stderr is not None else sys.stderr
+    parser = build_parser(stdout, stderr)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) else 2
+    if args.command is None:
+        parser.print_usage(stderr)
+        return 2
+    try:
+        if args.command == "ingest":
+            return _cmd_ingest(args, stdout, stderr)
+        if args.command == "doctor":
+            return _cmd_doctor(args, stdout, stderr)
+        return _cmd_settings(args, stdout, stderr)
+    except Exception:
+        import traceback
+        traceback.print_exc(file=stderr)
+        return 1
