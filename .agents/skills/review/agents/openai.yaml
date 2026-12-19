@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review"
+  short_description: "Review a change — working tree, a recent commit, a branch or a PR — with the GitNexus code graph; with no argument it as"
+  default_prompt: "Use $review for this task."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Buildidea"
+  short_description: "Turn a request for a change in magpie into a written plan on Dark Army's Kanban board, and stop there — a short intervie"
+  default_prompt: "Use $buildidea for this task."

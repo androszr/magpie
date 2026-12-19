@@ -1,0 +1,4 @@
+interface:
+  display_name: "Taste"
+  short_description: "Capture the look of one source — a site, image, video, app, PDF or code — as one checked page of values and rules."
+  default_prompt: "Use $taste for this task."
