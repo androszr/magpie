@@ -37,7 +37,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,related,list,facets,open,terminal}")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,related,list,facets,ask,digest,open,terminal}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -98,6 +98,21 @@ def build_parser(stdout, stderr):
     fac = sub.add_parser("facets", help="counts for every filter")
     fac.add_argument("--kb", default=None, help="knowledge-base folder")
     fac.add_argument("--json", action="store_true")
+
+    ask = sub.add_parser("ask", help="ask the knowledge base a question")
+    ask.add_argument("question", nargs="*")
+    ask.add_argument("--kb", default=None, help="knowledge-base folder")
+    ask.add_argument("--save", action="store_true", help="keep the answer as a page in answers/")
+    ask.add_argument("--json", action="store_true", help="one JSON object on stdout")
+
+    dig = sub.add_parser("digest", help="sum up a topic, a period, what changed or where notes disagree")
+    dig.add_argument("--topic", default=None, help="topic slug")
+    dig.add_argument("--since", default=None, help="YYYY-MM-DD")
+    dig.add_argument("--baseline", action="store_true", help="what changed against where we are today")
+    dig.add_argument("--disagreements", action="store_true", help="where notes disagree")
+    dig.add_argument("--kb", default=None, help="knowledge-base folder")
+    dig.add_argument("--save", action="store_true", help="keep the digest as a page in answers/")
+    dig.add_argument("--json", action="store_true", help="one JSON object on stdout")
 
     opn = sub.add_parser("open", help="open the knowledge base folder in Finder")
     opn.add_argument("--kb", default=None, help="knowledge-base folder")
@@ -263,6 +278,54 @@ def _cmd_search(args, stdout, stderr) -> int:
         if not hits:
             stderr.write("No notes match.\n")
     return 0 if hits else 1
+
+
+def _print_outcome(o, args, stdout, stderr) -> int:
+    from magpie import ask as ask_mod
+    if args.json:
+        stdout.write(json.dumps(ask_mod.to_json_object(o), ensure_ascii=False) + "\n")
+    elif o.ok:
+        stdout.write(o.markdown)
+        for w in o.warnings:
+            stderr.write("warning: %s\n" % w)
+        if o.saved_path:
+            stderr.write("Saved: %s\n" % o.saved_path)
+    else:
+        stderr.write("%s\n" % o.message)
+        for w in o.warnings:
+            stderr.write("warning: %s\n" % w)
+        if o.not_covered:
+            stdout.write("**Not covered by the notes:**\n" + "".join("- %s\n" % x for x in o.not_covered))
+        if o.uncited:
+            stdout.write("**Not backed by a note:**\n" + "".join("- %s\n" % x for x in o.uncited))
+    return 0 if o.ok else 1
+
+
+def _cmd_ask(args, stdout, stderr) -> int:
+    from magpie import ask as ask_mod
+    question = " ".join(args.question or []).strip()
+    if not question:
+        stderr.write("usage: magpie ask <question...> [--kb DIR] [--save] [--json]\n")
+        return 2
+    o = ask_mod.ask(_kb_arg(args), question, save=args.save, as_json=args.json)
+    return _print_outcome(o, args, stdout, stderr)
+
+
+def _cmd_digest(args, stdout, stderr) -> int:
+    from magpie import ask as ask_mod
+    if not (args.topic or args.since or args.baseline or args.disagreements):
+        stderr.write("usage: magpie digest [--topic SLUG] [--since YYYY-MM-DD] "
+                     "[--baseline | --disagreements] [--kb DIR] [--save] [--json]\n")
+        return 2
+    if args.baseline and args.disagreements:
+        stderr.write("error: --baseline and --disagreements cannot be used together\n")
+        return 2
+    if args.since and _filters(args) is None:
+        stderr.write("error: --since must look like 2026-01-31\n")
+        return 2
+    o = ask_mod.digest(_kb_arg(args), topic=args.topic, since=args.since, baseline=args.baseline,
+                       disagreements=args.disagreements, save=args.save, as_json=args.json)
+    return _print_outcome(o, args, stdout, stderr)
 
 
 def _cmd_related(args, stdout, stderr) -> int:
@@ -507,6 +570,10 @@ def main(argv=None, stdout=None, stderr=None) -> int:
             return _cmd_list(args, stdout, stderr)
         if args.command == "facets":
             return _cmd_facets(args, stdout, stderr)
+        if args.command == "ask":
+            return _cmd_ask(args, stdout, stderr)
+        if args.command == "digest":
+            return _cmd_digest(args, stdout, stderr)
         if args.command == "open":
             return _cmd_open(args, stdout, stderr)
         if args.command == "terminal":
