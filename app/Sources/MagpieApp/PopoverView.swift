@@ -12,6 +12,7 @@ struct PopoverView: View {
     @State private var baseError: String?
     @State private var rebuilding = RebuildController.shared.isBuilding
     @State private var dropTargeted = false
+    @State private var contentHeight: CGFloat = 0
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -26,6 +27,8 @@ struct PopoverView: View {
         .background(Signal.glassSmoke)
         .magpieGlass(in: Rectangle(), tint: Signal.glassTint, fallback: Signal.canvas)
         .environment(\.colorScheme, .dark)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        .background(WindowHeightFitter(height: contentHeight))
         .background(WindowVisibility(
             onShown: {
                 store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true
@@ -442,6 +445,27 @@ private struct JobRow: View {
 
     private func caption(_ text: String) -> Text {
         Text(text).font(Signal.prose(11)).foregroundColor(Signal.muted)
+    }
+}
+
+/// Keeps the popover's window exactly as tall as its content, top edge fixed under the
+/// menu bar. A MenuBarExtra window grows with its content but never shrinks back, so
+/// clearing the job list used to leave an empty band above the panel.
+private struct WindowHeightFitter: NSViewRepresentable {
+    let height: CGFloat
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard height > 0 else { return }
+        let height = height.rounded(.up)
+        DispatchQueue.main.async {
+            guard let window = nsView.window else { return }
+            let content = window.contentRect(forFrameRect: window.frame)
+            guard abs(content.height - height) > 0.5 else { return }
+            let fitted = NSRect(x: content.minX, y: content.maxY - height, width: content.width, height: height)
+            window.setFrame(window.frameRect(forContentRect: fitted), display: true)
+        }
     }
 }
 
