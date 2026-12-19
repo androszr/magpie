@@ -394,6 +394,38 @@ cannot be used these are left untouched and the result carries the warning
 `search_index_not_updated`. `magpie doctor` gains the recommended check
 `sqlite-fts5` (warn only, exit stays 0).
 
+## Ask and digest (step 13)
+
+`magpie ask QUESTION... [--kb DIR] [--save] [--json]` and
+`magpie digest [--topic SLUG] [--since YYYY-MM-DD]
+[--baseline | --disagreements] [--kb DIR] [--save] [--json]` (at least one of the four filter flags;
+`--baseline` and `--disagreements` exclude each other). Ordinary code picks the notes and passages from
+the search index (a digest picks by filter, newest first, up to 40 notes); at most 60,000 characters (ask)
+or 80,000 (digest) are sent. They are numbered from 1 and handed to the Mac's Claude in one prompt on
+stdin, with the question and sources between `<<<QUESTION_START>>>`/`<<<QUESTION_END>>>` and
+`<<<SOURCES_START>>>`/`<<<SOURCES_END>>>` (those strings are stripped from the material first).
+The call is tool-less and folder-less: `claude -p --tools "" --strict-mcp-config`, no `--add-dir`, an empty
+temporary working folder, 300 s, through `magpie/claude.py` only. Claude replies with one JSON object
+`{"paragraphs": [{"text", "sources": [n]}], "not_covered": [...]}`; code keeps only source numbers it
+issued, strips links and URLs from the text, sets a paragraph with no valid source apart under `uncited`
+(`--disagreements`: fewer than two), asks once more for an unreadable reply (warning `claude_retried`)
+and writes every link itself. Code cannot check that a cited note truly says what the paragraph claims;
+the links make that checkable by the reader.
+
+Human mode prints the Markdown (paragraphs with `[n][m]`, `**Not covered by the notes:**`, `## Sources`) on
+stdout and warnings on stderr. `--json` prints one object with every key always present: `{"event": "answer",
+"status": "ok"|"failed", "mode": "ask"|"digest", "answer_markdown", "paragraphs": [{"text", "sources"}],
+"sources": [{"n", "title", "path", "label"}], "not_covered", "uncited", "saved_path", "warnings",
+"error"}`; `path` is absolute and `label` null for a whole note. Exit 0 ok, 1 failed, 2 usage.
+Error reasons: `nothing_retrieved` (no Claude call), `claude_failed`, `invalid_output`, `nothing_cited`
+(the valid answer had no cited paragraph; `not_covered` and `uncited` are still carried). Warnings:
+`passages_unavailable` (index unusable, note-level sources only), `claude_retried`, `citation_dropped`,
+`question_cut` (over 2,000 characters), `digest_cut`, `answer_not_saved`.
+
+`--save` writes `<kb>/answers/<YYYY-MM-DD>-<slug>.md` (exclusive create, `-2`... on a clash) with front
+matter `title`, `kind: "answer"`, `asked`, `mode` and relative links (`../notes/<file>`). Pages under
+`answers/` are never indexed, searched or used as sources.
+
 ## Claude invocation
 
 Only the Mac's own `claude` CLI, never an API key or an SDK:

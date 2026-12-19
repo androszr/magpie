@@ -459,6 +459,34 @@ def search(conn: sqlite3.Connection, terms, filters, limit: int) -> List[Found]:
     return out[:limit]
 
 
+def _any_query(strict: List[str], loose: List[str]) -> str:
+    return " OR ".join(['"%s"' % w for w in strict] + ['"%s"*' % w for w in loose])
+
+
+def search_notes(conn: sqlite3.Connection, strict: List[str], loose: List[str],
+                 limit: int) -> List[Tuple[int, float]]:
+    """(note id, score) for notes matching ANY strict word or loose prefix; best first."""
+    query = _any_query(strict, loose)
+    if not query or limit <= 0:
+        return []
+    sql = ("SELECT n.id, bm25(notes_fts, %s) AS s FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid "
+           "WHERE notes_fts MATCH ? ORDER BY s ASC, n.ingested DESC, n.rel_path ASC LIMIT ?"
+           % ", ".join(repr(w) for w in WEIGHTS))
+    return [(r[0], -r[1]) for r in conn.execute(sql, (query, limit)).fetchall()]
+
+
+def search_chunks(conn: sqlite3.Connection, strict: List[str], loose: List[str],
+                  limit: int) -> List[Tuple[int, int, str, str, float]]:
+    """(chunk id, note id, label, text, score) for passages matching ANY word; best first."""
+    query = _any_query(strict, loose)
+    if not query or limit <= 0:
+        return []
+    sql = ("SELECT c.id, c.note_id, c.label, c.text, bm25(chunks_fts) AS s FROM chunks_fts "
+           "JOIN chunks c ON c.id = chunks_fts.rowid WHERE chunks_fts MATCH ? "
+           "ORDER BY s ASC, c.id ASC LIMIT ?")
+    return [(r[0], r[1], r[2], r[3], -r[4]) for r in conn.execute(sql, (query, limit)).fetchall()]
+
+
 def topics_of(conn: sqlite3.Connection, rel_path: str) -> List[str]:
     rows = conn.execute("SELECT t.topic FROM note_topics t JOIN notes n ON n.id=t.note_id "
                         "WHERE n.rel_path=?", (rel_path,)).fetchall()

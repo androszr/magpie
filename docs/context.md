@@ -44,7 +44,7 @@ spawned on judgment when the diff touches its domain through other files.
 |---|---|
 | `magpie-app-reviewer` | `^app/|Package\.(swift|resolved)$|\.entitlements$|Info[A-Za-z-]*\.plist$|MenuBarExtra|LaunchAgent` |
 | `magpie-integration-reviewer` | `^bin/|^scripts/|^\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb)\.py$|^docs/(context|pipeline-contract)\.md$|^analytics/` |
-| `magpie-security-reviewer` | `^magpie/(claude|tools|analytics|settings)\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\.entitlements$` |
+| `magpie-security-reviewer` | `^magpie/(claude|tools|analytics|settings|ask)\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\.entitlements$` |
 
 ## Architecture
 
@@ -162,6 +162,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   writes `entities/` pages, `entities.md` and a `magpie:related` block per note, and warns
   `search_index_not_updated` when the index is unusable. Commands: `search` (filters), `related`,
   `list`, `facets`, `reindex --full`.
+- Ask and digest (plan `goals/2026-12-19-kb-upscale/plans/13-ask.md`, 2026-12-19): `magpie ask`
+  and `magpie digest` (`magpie.ask`) pick notes and passages with step 12's index (plain code, the scan
+  as fallback), number them, and send one prompt to the Mac's Claude with no tools, no folder and an
+  empty working folder; the reply is strict JSON whose source numbers are checked against the numbers
+  issued, then code writes the links. `--save` files a page under `answers/`, which is never a source.
+  Stopwords (English and Polish) are in `magpie.stopwords`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain
