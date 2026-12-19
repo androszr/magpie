@@ -17,11 +17,25 @@ enum AppContext {
         }
         return store
     }()
+    static let library: LibraryStore = {
+        let library = LibraryStore(
+            runner: ProcessLibraryRunner(), opener: WorkspaceNoteOpener(),
+            openWeb: { NSWorkspace.shared.open($0) }, defaults: .standard
+        )
+        return library
+    }()
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { RebuildController.shared.installRightClickMenu() }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { AppContext.store.shutdown() }
+        MainActor.assumeIsolated {
+            AppContext.library.shutdown()
+            AppContext.store.shutdown()
+        }
     }
 }
 
@@ -49,6 +63,11 @@ struct MagpieApp: App {
             MenuBarLabel(store: AppContext.store)
         }
         .menuBarExtraStyle(.window)
+
+        Window("Magpie Library", id: "library") {
+            LibraryWindow(library: AppContext.library, jobs: AppContext.store)
+        }
+        .defaultSize(width: 1100, height: 700)
 
         Window("Magpie Settings", id: "settings") {
             SettingsView(store: AppContext.store, command: AppContext.command)

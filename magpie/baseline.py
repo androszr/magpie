@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from magpie import kb_index, prompts
+from magpie import frames as frames_mod
 from magpie import video as video_mod
 from magpie.analytics import track
 from magpie.claude import ClaudeError, SubprocessClaude
@@ -69,8 +70,11 @@ class Material(NamedTuple):
 
 
 def material_from_prepared(p) -> Material:
-    return Material(list(p.segments), [(f.name, f.t) for f in p.frames], p.frames_dir, p.duration,
-                    tuple(getattr(p, "slides", ()) or ()))
+    """Every frame with its written slide record; without a record, at most LOOK_FRAMES
+    pictures that Claude opens itself."""
+    slides = tuple(getattr(p, "slides", ()) or ())
+    frames = p.frames if slides else frames_mod.look_frames(p.frames)
+    return Material(list(p.segments), [(f.name, f.t) for f in frames], p.frames_dir, p.duration, slides)
 
 
 # ------------------------------------------------------------------ prompt
@@ -86,7 +90,11 @@ def build_prompt(material: Material, mission_text: str, error: str = "") -> str:
     hours = material.duration >= 3600
     by_name = {e.frame: e for e in material.slides}
     frame_lines, size = [], 0
-    for n, t in material.frames:
+    if material.frames and not material.slides:
+        frame_lines.append("  (no slide record was made: open each file below with the Read tool to see it)")
+        frame_lines += ["  - %s at %s  %s/%s" % (n, tr.fmt_time(t, hours), material.frames_dir.rstrip("/"), n)
+                        for n, t in material.frames]
+    for n, t in (material.frames if material.slides else ()):
         e = by_name.get(n)
         if e is None:
             what = "not read"
@@ -354,7 +362,10 @@ def _run(path, kb_dir, force, emit, state, fail, finish, *, settings, runner, cl
             prompt = build_prompt(material, mission, error)
             with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
                 try:
-                    res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
+                    if material.frames and not material.slides:
+                        res = claude.run(prompt, add_dirs=[material.frames_dir], timeout=CLAUDE_TIMEOUT, cwd=cwd)
+                    else:
+                        res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
                 except ClaudeError:
                     out["error"] = "claude_failed"
                     return

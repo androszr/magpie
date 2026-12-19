@@ -123,5 +123,28 @@ class SidecarTests(unittest.TestCase):
         self.assertNotIn("transcript:", p.read_text(encoding="utf-8"))
 
 
+class RichNoteTests(unittest.TestCase):
+    def test_rich_sections_render_in_order_between_key_points_and_source(self):
+        from datetime import date
+        note = kb.Note(title="T", source="https://x.example/a", kind="article",
+                       ingested=date(2026, 12, 19), topics=["automation"], summary="S.",
+                       why_it_matters="W.", key_points=["k"], source_details=["Link: x"],
+                       sections=[("Part one", "Body one."), ("Part two", "Body two.")],
+                       takeaways=["Try it"], caveats=["Vendor view"])
+        text = kb.render_note(note, "stem")
+        order = [text.index(h) for h in ("## Key points", "## In detail", "### Part one",
+                                         "### Part two", "## What we could try", "## Caveats",
+                                         "## Source details")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("- Try it", text)
+
+    def test_plain_note_has_no_rich_headings(self):
+        from datetime import date
+        note = kb.Note(title="T", source="s", kind="article", ingested=date(2026, 12, 19),
+                       topics=[], summary="S.", why_it_matters="W.", key_points=["k"])
+        text = kb.render_note(note)
+        for h in ("## In detail", "## What we could try", "## Caveats"):
+            self.assertNotIn(h, text)
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,25 @@ final class JobStateTests: XCTestCase {
         XCTAssertNotNil(job.finishedAt)
     }
 
+    func testTitleLineNamesTheRunningJob() {
+        var parser = JSONLinesParser()
+        var job = Job(input: "https://youtu.be/abc", inputKind: .link)
+        let lines = #"{"event":"progress","stage":"updating_tools","message":""}"# + "\n"
+            + #"{"event":"title","title":"How Revolut Cut Costs"}"# + "\n"
+            + #"{"event":"title","title":"   "}"# + "\n"
+            + #"{"event":"title"}"# + "\n"
+        for case .event(let e) in parser.feed(Data(lines.utf8)) { job = job.applying(e) }
+        XCTAssertEqual(job.state, .running)
+        XCTAssertEqual(job.title, "How Revolut Cut Costs")
+        XCTAssertEqual(job.input, "https://youtu.be/abc")
+    }
+
+    func testTitleAfterTheResultIsIgnored() {
+        var job = replay("article-ok.jsonl", exit: 0)
+        job = job.applying(.title("Late"))
+        XCTAssertEqual(job.title, "An article")
+    }
+
     func testVideoWithWarningsSucceeds() {
         let job = replay("video-ok-warnings.jsonl", exit: 0)
         XCTAssertEqual(job.state, .succeeded(notePath: "/tmp/kb/notes/2026-12-19-a-video.md", kind: "video", warnings: ["captions_fallback"]))

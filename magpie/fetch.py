@@ -246,7 +246,8 @@ def decode(body: bytes, header_charset: Optional[str]) -> Tuple[str, Optional[st
 def fetch_page(url: str, *, timeout: float = 20, max_bytes: int = 5_000_000,
                max_redirects: int = 5, allow_private: bool = False,
                opener: Optional[Callable] = None, resolver: Callable = _resolve,
-               runner: Callable = default_runner) -> Page:
+               runner: Callable = default_runner,
+               accept: Tuple[str, ...] = HTML_TYPES) -> Page:
     get = opener if opener is not None else _urlopen
     use_curl = False
     current = url
@@ -276,7 +277,7 @@ def fetch_page(url: str, *, timeout: float = 20, max_bytes: int = 5_000_000,
         if raw.status >= 300:
             raise FetchError("http_error")
         base = raw.content_type.split(";")[0].strip().lower()
-        if base not in HTML_TYPES:
+        if base not in accept:
             raise FetchError("unsupported_content")
         html, cs = decode(raw.body, _charset_from_header(raw.content_type))
         return Page(current, raw.status, base, cs, html)

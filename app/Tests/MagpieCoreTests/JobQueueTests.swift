@@ -69,6 +69,17 @@ final class JobQueueTests: XCTestCase {
         XCTAssertEqual(q.jobs.first?.state, .cancelled)
     }
 
+    func testRemoveTakesOnlyAFinishedJobOffTheList() {
+        var q = JobQueue(maxParallel: 1)
+        let a = add(&q, 1).0!, b = add(&q, 2).0!
+        XCTAssertFalse(q.remove(id: a), "a running job is cancelled, not removed")
+        XCTAssertFalse(q.remove(id: b), "a waiting job is cancelled, not removed")
+        _ = q.processExited(id: a, code: 1, signal: false, now: t0)
+        XCTAssertTrue(q.remove(id: a))
+        XCTAssertNil(q.jobs.first { $0.id == a })
+        XCTAssertEqual(q.jobs.map(\.id), [b])
+    }
+
     func testDuplicateInputIsNotAddedAgain() {
         var q = JobQueue(maxParallel: 2)
         let first = q.enqueue(input: "https://example.com/1", kind: .link, now: t0)

@@ -28,11 +28,17 @@ line. Diagnostics, warnings and tracebacks go to stderr, never stdout.
 
 ```
 {"event": "progress", "stage": "fetching", "message": "..."}
+{"event": "title", "title": "..."}
 {"event": "result", "status": "ok", "note_path": "...", "title": "...", "kind": "article", "warnings": [], "error": null}
 ```
 
 The `result` line is last and carries exactly the keys `event, status,
 note_path, title, kind, warnings, error`.
+
+A `title` line (optional, at most one per source, one line of at most 300
+characters) names the item while it is still running, so the app can show it
+beside the link; the result's `title` stays authoritative. In human mode it is
+`[title] ...` on stderr. A reader ignores an event it does not know.
 
 ## Stages
 
@@ -75,7 +81,11 @@ this contract; the cause on stderr).
 Result `warnings` are codes: `extractor_missing` and `extractor_failed` (the
 article text came from the built-in fallback), `text_truncated`,
 `claude_retried`, `topic_dropped` (a topic outside the five was ignored),
-`no_topics` (filed with none), plus the yt-dlp ones under Tool update.
+`no_topics` (filed with none), `baseline_relation_dropped` (the assistant's relation to
+"Where we are today" was not one of the five words, or no such page exists),
+`enrichment_dropped` (the extra facts could not be read; the note is filed without
+them), `source_text_not_saved` (an article's full text could not be written beside
+the note; the note carries no link to it), plus the yt-dlp ones under Tool update.
 
 ## Article reading limit
 
@@ -121,17 +131,18 @@ Another existing file type is `unsupported_input`; a missing file is `not_found`
 
 Frames: ffmpeg scene detection on a small change (`gt(scene,0.1)`, at most one a
 second), `mpdecimate` to drop a repeat of the same picture, and a backup picture
-every 15 s, 1568 px wide. The cap grows with the video (`frame_cap`: ten a minute,
-never fewer than 120, never more than 1,200); over it the 15-second backup
+every 3 s, 1568 px wide. The cap grows with the video (`frame_cap`: twenty a minute,
+never fewer than 120, never more than 2,400); over it the 3-second backup
 pictures go first, slide changes last (first and last picture always kept). Every
 kept picture is then read by Claude in batches of 30 (`--tools Read --add-dir
-<frames>`, at most 40 calls per video) beside the transcript lines of the same
+<frames>`, at most 80 batches per video) beside the transcript lines of the same
 time, and the words on each slide are written down. The final note call gets that
 slide record, no tools and no folder; it names frames by file name, and code
-supplies each time. A transcript up to 60,000 characters goes in one pass;
+supplies each time. When no record could be made (every batch failed) it Reads
+at most `LOOK_FRAMES` (48) pictures itself, backup pictures dropped first. A transcript up to 60,000 characters goes in one pass;
 longer ones are summarised piece by piece first. The note gains `## What the
-video shows`, front-matter `kind: video`, `duration`, `transcript`, up to 6
-thumbnails in `notes/<stem>-frames/` and the page `notes/<stem>.transcript.md`
+video shows`, front-matter `kind: video`, `duration`, `transcript`, every kept
+frame full size in `notes/<stem>-frames/` (listed under `## Every frame`) and the page `notes/<stem>.transcript.md`
 (never indexed as a note). That page ends with `## On screen`: one line per
 picture, `[mm:ss] f_0001.jpg — <title>: <the slide's words>`; it is written when
 there is a transcript or a slide record. `captions` (SRT/VTT text or segments) is the
@@ -170,6 +181,11 @@ map to it) and only that address reaches yt-dlp.
   `finally` (a killed process can leave one; macOS clears `$TMPDIR`). Only the reason enum and
   its plain sentence leave `magpie.youtube`; yt-dlp's own text never reaches a note, a
   message, a warning or the log, and no sentence names a cookie.
+- **Early title:** after the `updating_tools` line, one signed-out request to YouTube's
+  oEmbed endpoint (`https://www.youtube.com/oembed?format=json&url=<clean address>`, through
+  `magpie.fetch` with `application/json` accepted, 5 s reads, 64 KB) supplies the `title`
+  line before the download. Any failure is silent; the title then comes from the download's
+  info. A repeat looks nothing up. `youtube_ingest_finished` records `title_source`.
 - A failed weekly yt-dlp update is the warning `Couldn't refresh the video downloader this
   week; used the installed version.` and the ingest goes on. Two runs of one link at once are
   serialised by a per-id lock in the settings folder, so the second reports the first's note.
@@ -302,11 +318,33 @@ name clash becomes `-2`, `-3`, up to `-99`.
 Front matter between `---` lines with `title`, `source`, `kind`, `ingested`
 (ISO date) and `topics: [...]`; every string is a JSON double-quoted scalar.
 Then `# <title>`, then the sections `## Summary`,
-`## Why it matters for our AI stack`, `## Key points`, `## Source details`, in
-that order, and last the generated `magpie:topics` block (a `## Topics` list of
+`## Why it matters for our AI stack`, `## Key points`, then — when the
+understanding gave them — `## In detail` (one `### <heading>` per part of the
+item, in its order), `## What we could try` and `## Caveats`, then (videos)
+`## What the video shows`, then `## Source details`, in that order, and last the generated `magpie:topics` block (a `## Topics` list of
 relative links to the topic pages). The five fixed topics:
 `models-and-open-source-migration`, `costs-and-invoices`, `automation`,
 `skills-technical`, `skills-business`.
+
+### Richer notes (step 11)
+
+Optional front matter keys follow `topics`, each written only when non-empty and in
+this order: `summary` (one sentence, at most 200 characters), `vendors`, `models`,
+`tools`, `tags` (flat flow lists of JSON-quoted strings, for example
+`vendors: ["Anthropic", "Acme, Inc."]`; at most 12 names or 8 lowercase-dash tags,
+names at most 60 characters) and `baseline` (`new`, `confirms`, `extends`,
+`contradicts` or `unrelated`). A note with none of them renders exactly as before, and
+a reader treats a missing key as empty. The same vendor, model or tool keeps one
+spelling: the 50 most used per kind in the knowledge base go into the prompt and
+names that differ only in capitals, spaces or punctuation take the known spelling.
+When `<kb>/baseline.md` exists the assistant is also asked how the item relates to it,
+and a `## Against where we are today` section (a relation word, one or two sentences
+and a link to `baseline.md`) sits right after `## Why it matters for our AI stack`;
+without the page it is neither asked nor written. An article's full extracted text is
+kept in `notes/<stem>.source.md` (`<stem>` is the note's final file name, after any
+`-2`), linked from `## Source details` as `Full text`, and never listed as a note.
+The file is written before the note, so a failure leaves a filed note with no link and
+the warning `source_text_not_saved`. Notes filed before this step keep their shape.
 
 ## Pages, search and open (step 04)
 
@@ -335,6 +373,85 @@ with results, 1 with none (`No notes match.` on stderr), 2 with no terms.
 
 `magpie open [--kb DIR]` rebuilds the pages if `index.md` is missing, then runs
 `open <kb_dir>` (Finder). Exit 1 if `open` fails.
+
+## Search index, filters and related notes (step 12)
+
+A derived SQLite FTS5 index (stdlib `sqlite3`) is kept **outside** the knowledge
+base: `~/Library/Application Support/Magpie/index/<first 16 hex of sha1 of the
+resolved knowledge-base path>.sqlite`; `MAGPIE_INDEX_DIR` overrides the folder
+(tests always set it). It is disposable: before every query Magpie compares
+each file's size and time with what it stored and re-reads only the changed
+ones; a missing, damaged, busy or unsupported index (no FTS5, or
+`MAGPIE_FORCE_SCAN=1`) means the plain scan answers, and the reply says which
+one in `"backend": "fts" | "scan"`. Text and queries go through one folding rule
+(`magpie.textfold`: accents dropped, `ł` to `l`, case folded). Ranking is two
+passes: strict (every term, English endings through the porter stemmer), then
+loose (word minus its last two letters as a prefix, for Polish endings); strict
+first, each ordered by bm25 with title 8, names 6, summary 4, body 1.
+
+`magpie search <terms...> [--topic T] [--kind K] [--vendor V] [--model M] [--tool X]
+[--tag G] [--baseline new|confirms|extends|contradicts|unrelated] [--since YYYY-MM-DD]
+[--limit N] [--kb DIR] [--json]`. `--json`: `{"terms", "backend", "results":
+[{"title", "path", "hits", "line", "score", "ingested", "kind", "topics"}]}`
+(`score` is `null` under `scan`). Exit 0 with results, 1 none, 2 usage
+(including a malformed `--since`).
+
+`magpie related NOTE [--limit N] [--kb DIR] [--json]` (NOTE is a path or a
+file name under `notes/`): up to 8 notes sharing a vendor, model, tool or tag,
+rare facts counting more; the same source link is `duplicate: true` and first.
+`--json`: `{"note", "results": [{"title", "path", "score", "shared",
+"duplicate"}]}`. Exit 0 with results, 1 none or index unavailable
+(`{"error": "index_unavailable"}`), 2 usage or unknown note.
+
+`magpie list [filters as search] [--limit N] [--offset N] [--kb DIR] [--json]`:
+newest first; `{"backend", "total", "results": [{"title", "path", "ingested",
+"kind", "summary", "topics", "vendors", "models", "tools", "tags",
+"baseline"}]}`. `magpie facets [--kb DIR] [--json]`: `{"backend", "notes",
+"topics": [{"slug", "name", "count"}], "kinds": [{"value", "count"}],
+"vendors" | "models" | "tools" | "tags": [{"name", "count"}], "baseline":
+[{"value", "count"}], "months": [{"month", "count"}]}`. Both work under `scan`.
+`magpie reindex [--full]`: `--full` rebuilds the index from nothing; the JSON
+gains `"index": {"backend", "notes", "chunks"}`.
+
+`reindex` and every filing also write `entities/<kind>-<slug>.md` for each
+vendor, model or tool named in two or more notes (never deleted), `entities.md`
+listing them all (linked from `index.md`), and a `magpie:related` block in each
+note after its topics block. Same marker rules as step 04. When the index
+cannot be used these are left untouched and the result carries the warning
+`search_index_not_updated`. `magpie doctor` gains the recommended check
+`sqlite-fts5` (warn only, exit stays 0).
+
+## Ask and digest (step 13)
+
+`magpie ask QUESTION... [--kb DIR] [--save] [--json]` and
+`magpie digest [--topic SLUG] [--since YYYY-MM-DD]
+[--baseline | --disagreements] [--kb DIR] [--save] [--json]` (at least one of the four filter flags;
+`--baseline` and `--disagreements` exclude each other). Ordinary code picks the notes and passages from
+the search index (a digest picks by filter, newest first, up to 40 notes); at most 60,000 characters (ask)
+or 80,000 (digest) are sent. They are numbered from 1 and handed to the Mac's Claude in one prompt on
+stdin, with the question and sources between `<<<QUESTION_START>>>`/`<<<QUESTION_END>>>` and
+`<<<SOURCES_START>>>`/`<<<SOURCES_END>>>` (those strings are stripped from the material first).
+The call is tool-less and folder-less: `claude -p --tools "" --strict-mcp-config`, no `--add-dir`, an empty
+temporary working folder, 300 s, through `magpie/claude.py` only. Claude replies with one JSON object
+`{"paragraphs": [{"text", "sources": [n]}], "not_covered": [...]}`; code keeps only source numbers it
+issued, strips links and URLs from the text, sets a paragraph with no valid source apart under `uncited`
+(`--disagreements`: fewer than two), asks once more for an unreadable reply (warning `claude_retried`)
+and writes every link itself. Code cannot check that a cited note truly says what the paragraph claims;
+the links make that checkable by the reader.
+
+Human mode prints the Markdown (paragraphs with `[n][m]`, `**Not covered by the notes:**`, `## Sources`) on
+stdout and warnings on stderr. `--json` prints one object with every key always present: `{"event": "answer",
+"status": "ok"|"failed", "mode": "ask"|"digest", "answer_markdown", "paragraphs": [{"text", "sources"}],
+"sources": [{"n", "title", "path", "label"}], "not_covered", "uncited", "saved_path", "warnings",
+"error"}`; `path` is absolute and `label` null for a whole note. Exit 0 ok, 1 failed, 2 usage.
+Error reasons: `nothing_retrieved` (no Claude call), `claude_failed`, `invalid_output`, `nothing_cited`
+(the valid answer had no cited paragraph; `not_covered` and `uncited` are still carried). Warnings:
+`passages_unavailable` (index unusable, note-level sources only), `claude_retried`, `citation_dropped`,
+`question_cut` (over 2,000 characters), `digest_cut`, `answer_not_saved`.
+
+`--save` writes `<kb>/answers/<YYYY-MM-DD>-<slug>.md` (exclusive create, `-2`... on a clash) with front
+matter `title`, `kind: "answer"`, `asked`, `mode` and relative links (`../notes/<file>`). Pages under
+`answers/` are never indexed, searched or used as sources.
 
 ## Claude invocation
 

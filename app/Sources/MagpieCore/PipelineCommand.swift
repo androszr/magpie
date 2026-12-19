@@ -93,6 +93,17 @@ public struct PipelineCommand {
         return cleaned.isEmpty ? "Magpie could not save that setting." : cleaned
     }
 
+    /// Opens Terminal on a Claude session that can read the knowledge base (`magpie terminal`).
+    /// Returns the pipeline's one-line error, or nil when Terminal was opened.
+    public func openTerminal() -> String? {
+        let r = run(["terminal"], 30)
+        if r.status == 0 { return nil }
+        if r.timedOut { return "Magpie could not open Terminal in time." }
+        let line = r.stderr.split(separator: "\n").last.map(String.init) ?? ""
+        let cleaned = line.hasPrefix("error: ") ? String(line.dropFirst(7)) : line
+        return cleaned.isEmpty ? "Magpie could not open Terminal." : cleaned
+    }
+
     /// The full text of `magpie doctor` (output and errors) and how many tools it calls missing.
     public func doctorReport() -> (text: String, missingCount: Int) {
         let r = run(["doctor"], 30)

@@ -135,10 +135,11 @@ class FrameCutterTests(unittest.TestCase):
         argv = frames.build_ffmpeg_args("ffmpeg", "v.mp4", "/f")
         self.assertTrue(any("scale=" in a for a in argv))
         # the cost bound is the number of slide-reading calls, not the number of frames
-        self.assertLessEqual(understand.SLIDE_CALLS_MAX, 40)
+        self.assertLessEqual(understand.SLIDE_CALLS_MAX, 80)
         self.assertLessEqual(understand.FRAMES_PER_READ, 30)
-        self.assertLessEqual(len(frames.thin_for_cap([frames.Frame("f", float(i)) for i in range(2000)],
-                                                     frames.MAX_FRAMES)), frames.MAX_FRAMES)
+        self.assertLessEqual(frames.LOOK_FRAMES, 60)
+        cut = [frames.Frame("f_%04d.jpg" % i, float(i)) for i in range(200)]
+        self.assertLessEqual(len(frames.look_frames(cut)), frames.LOOK_FRAMES)
 
 
 class RunTests(Base):

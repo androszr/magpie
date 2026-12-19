@@ -155,16 +155,44 @@ class ScrubClassifyTests(unittest.TestCase):
 
 
 class DownloadTests(FakeEnv):
-    def test_ok_download_cookies_flag_from_settings(self):
-        self.settings["browser"] = "safari"
+    def test_first_attempt_is_signed_out(self):
         r = self.go()
         self.assertEqual(r.status, "video")
-        argv = self.calls()[0]
-        self.assertEqual(argv[argv.index("--cookies-from-browser") + 1], "safari")
-        self.assertNotIn("--cookies", argv)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertNotIn("--cookies-from-browser", self.calls()[0])
+        self.assertFalse(r.cookies_read)
+        self.assertNotIn("cookies_not_read", r.warnings)
+        self.assertEqual(r.info["webpage_url"], youtube.canonical_url(VID))
+
+    def test_sign_in_read_only_when_youtube_asks_with_the_browser_from_settings(self):
+        self.settings["browser"] = "safari"
+        self.mode("needs_sign_in")
+        r = self.go()
+        self.assertEqual(r.status, "video")
+        first, second = self.calls()
+        self.assertNotIn("--cookies-from-browser", first)
+        self.assertEqual(second[second.index("--cookies-from-browser") + 1], "safari")
+        self.assertNotIn("--cookies", second)
         self.assertTrue(r.cookies_read)
         self.assertTrue(r.premium_format)
-        self.assertEqual(r.info["webpage_url"], youtube.canonical_url(VID))
+
+    def test_unreadable_browser_never_blocks_a_public_video(self):
+        # The root cause of 2026-12-19: macOS refused Magpie Chrome's folder, and the
+        # cookies-first run died before YouTube was asked at all.
+        self.mode("cookies_unreadable")
+        r = self.go()
+        self.assertEqual((r.status, r.reason), ("video", None))
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_refused_captions_fetch_the_video_alone(self):
+        self.mode("captions_429")
+        r = self.go()
+        self.assertEqual(r.status, "video")
+        self.assertIn("captions_refused", r.warnings)
+        first, second = self.calls()
+        self.assertIn("--write-subs", first)
+        self.assertNotIn("--write-subs", second)
+        self.assertNotIn("--cookies-from-browser", second)
 
     def test_files_land_and_work_folder_goes(self):
         r = self.go()
@@ -196,8 +224,7 @@ class DownloadTests(FakeEnv):
 
     def test_refusals_fall_back_to_captions(self):
         cases = {"bot_check": "bot_check", "sign_in": "sign_in_required", "po_token": "po_token",
-                 "rate_limited": "rate_limited", "network": "network",
-                 "cookies_unreadable": "cookies_unreadable"}
+                 "rate_limited": "rate_limited", "network": "network"}
         for mode, reason in cases.items():
             self.argv_log.unlink() if self.argv_log.exists() else None
             self.mode(mode)
@@ -207,11 +234,15 @@ class DownloadTests(FakeEnv):
             self.assertEqual(r.reason, reason)
             self.assertIn("video_not_downloaded", r.warnings)
             calls = self.calls()
-            self.assertIn("--skip-download", calls[1])
-            if mode == "cookies_unreadable":
-                self.assertNotIn("--cookies-from-browser", calls[1])
-            else:
+            self.assertNotIn("--cookies-from-browser", calls[0])
+            self.assertIn("--skip-download", calls[-1])
+            if mode == "network":  # not a refusal a sign-in gets past: captions, signed out
+                self.assertEqual(len(calls), 2)
+                self.assertNotIn("--cookies-from-browser", calls[-1])
+            else:  # signed out, then signed in, then captions signed in
+                self.assertEqual(len(calls), 3)
                 self.assertIn("--cookies-from-browser", calls[1])
+                self.assertIn("--cookies-from-browser", calls[-1])
             self.assertTrue(r.info_path.is_file())
 
     def test_captions_refused_matches_only_subtitle_429(self):
@@ -245,7 +276,7 @@ class DownloadTests(FakeEnv):
         self.assertIn("--write-subs", calls[0])
         self.assertNotIn("--write-subs", calls[1])
         self.assertNotIn("--skip-download", calls[1])
-        self.assertIn("--cookies-from-browser", calls[1])
+        self.assertNotIn("--cookies-from-browser", calls[1])  # signed out first, as on main
         self.assertEqual(r.status, "video")
         self.assertIn("captions_refused", r.warnings)
         self.assertIsNone(r.reason)
@@ -280,12 +311,12 @@ class DownloadTests(FakeEnv):
         self.mode("fail_all")
         r = self.go()
         self.assertEqual(r.status, "failed")
-        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(len(self.calls()), 3)
 
     def test_first_attempt_files_kept_when_captions_retry_is_refused(self):
         self.mode("partial_fail_all")
         r = self.go()
-        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(len(self.calls()), 3)
         self.assertEqual((r.status, r.reason), ("captions_only", "po_token"))
         self.assertIn("video_not_downloaded", r.warnings)
         self.assertTrue(r.info_path.is_file())
@@ -337,7 +368,7 @@ class DownloadTests(FakeEnv):
         self.assertTrue(r.video_path.is_file())
 
     def test_cookies_unreadable_hint(self):
-        self.mode("cookies_unreadable")
+        self.mode("needs_sign_in_unreadable")
         r = self.go()
         self.assertIn("Safe Storage", r.hint)
         self.assertNotIn("Full Disk Access", r.hint)

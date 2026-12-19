@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import html
+import json
 import os
 import re
 import shutil
@@ -23,7 +24,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from magpie import kb, prompts, toolpath, tools, understand, video, youtube
+from magpie import fetch, kb, prompts, toolpath, tools, understand, video, youtube
 from magpie import transcribe as tr
 from magpie import settings as settings_mod
 from magpie import ytdlp_update
@@ -37,7 +38,10 @@ YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtu
 CAPTIONS_MAX = 60_000
 DESCRIPTION_MAX = 5_000
 
-# Test seams (runner, locate, claude, updater, download, today); empty in real use.
+OEMBED_URL = "https://www.youtube.com/oembed?format=json&url="
+TITLE_MAX = 300
+
+# Test seams (runner, locate, claude, updater, download, today, title_lookup); empty in real use.
 SEAMS: Dict[str, Any] = {}
 
 REFUSAL_SENTENCES: Dict[str, str] = {
@@ -91,6 +95,37 @@ def refusal_sentence(reason: Any, browser: Optional[str] = None) -> str:
 
 
 _TAG = re.compile(r"<[^>]*>")
+
+
+def clean_title(value: Any) -> Optional[str]:
+    """One line of at most TITLE_MAX characters, or None."""
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())[:TITLE_MAX].strip()
+    return text or None
+
+
+def oembed_title(canon: str) -> Optional[str]:
+    """The video's title from YouTube's public oEmbed answer, or None on any failure.
+
+    One small signed-out request through the guarded fetch (no cookies, 5 s reads,
+    64 KB cap), so the app can name a link long before the download is done.
+    """
+    try:
+        page = fetch.fetch_page(OEMBED_URL + urllib.parse.quote(canon, safe=""), timeout=5,
+                                max_bytes=65_536, accept=("application/json",))
+        data = json.loads(page.html)
+    except (fetch.FetchError, ValueError):
+        return None
+    return clean_title(data.get("title")) if isinstance(data, dict) else None
+
+
+def _announce_title(emitter, title: Optional[str]) -> bool:
+    say = getattr(emitter, "title", None)
+    if not title or not callable(say):
+        return False
+    say(title)
+    return True
 
 
 def captions_to_text(vtt: Any) -> str:
@@ -266,7 +301,7 @@ def ingest_youtube(url: str, kb_dir, emitter, settings, *, role: str = "note",
     download = download or SEAMS.get("download") or youtube.download
     today = today or SEAMS.get("today") or date.today()
     settings = settings if isinstance(settings, dict) else settings_mod.load()[0]
-    state = {"stage": "queued", "updated": False}
+    state = {"stage": "queued", "updated": False, "title_source": "none"}
     warnings: List[str] = []
 
     def elapsed() -> int:
@@ -291,7 +326,7 @@ def ingest_youtube(url: str, kb_dir, emitter, settings, *, role: str = "note",
             "outcome": outcome, "refusal_reason": reason or "none",
             "duration_bucket": _duration_bucket(info.get("duration")),
             "had_captions": had_captions, "tools_updated": state["updated"],
-            "elapsed_ms": elapsed()})
+            "title_source": state["title_source"], "elapsed_ms": elapsed()})
         return Result("ok", note_path=str(path), title=title, kind=KIND, warnings=warnings)
 
     try:
@@ -317,12 +352,17 @@ def ingest_youtube(url: str, kb_dir, emitter, settings, *, role: str = "note",
             try:
                 state["stage"] = "updating_tools"
                 emitter.progress("updating_tools", "checking the video downloader")
+                lookup = SEAMS.get("title_lookup") or oembed_title
+                if _announce_title(emitter, clean_title(lookup(canon))):
+                    state["title_source"] = "oembed"
                 state["stage"] = "downloading"
                 emitter.progress("downloading", "fetching the video")
                 dl = download(canon, work, settings=settings, runner=runner, locate=locate,
                               updater=updater or SEAMS.get("updater") or track_update)
                 warnings.extend(_warnings_from(dl, browser))
                 info = dl.info if isinstance(dl.info, dict) else {}
+                if state["title_source"] == "none" and _announce_title(emitter, clean_title(info.get("title"))):
+                    state["title_source"] = "download"
                 if dl.status == "failed":
                     warnings.append(refusal_sentence(dl.reason, browser))
                     return fail("tool_missing" if dl.reason == "tool_missing" else "download_refused")
@@ -429,8 +469,10 @@ def _fallback_note(vid, canon, kb_dir, emitter, claude, locate, info, captions, 
     try:
         note = kb.Note(title=u.title, source=canon, kind=KIND, ingested=today, topics=u.topics,
                        summary=u.summary, why_it_matters=u.why_it_matters, key_points=u.key_points,
+                       sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
                        source_details=details, extra_front_matter=_front(vid, info, False),
-                       banner=banner)
+                       banner=banner, summary_line=u.summary_line, vendors=u.vendors,
+                       models=u.models, tools=u.tools, tags=u.tags)
         path = kb.write_note(kb_dir, note)
     except (OSError, ValueError):
         return fail("kb_write_failed")

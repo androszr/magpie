@@ -68,6 +68,20 @@ public final class JobsStore: ObservableObject {
     public var runningCount: Int { jobs.filter { $0.state == .running }.count }
     public var queuedCount: Int { jobs.filter { $0.state == .queued }.count }
 
+    /// The jobs the popover lists, at most `limit`: every running job first,
+    /// then the rest newest first. Jobs are stored newest first, so without
+    /// this a burst of newer waiting links pushed the running ones past the
+    /// cut while the header still counted them as running.
+    public func listedJobs(limit: Int = 8) -> [Job] {
+        Self.listed(jobs, limit: limit)
+    }
+
+    nonisolated public static func listed(_ jobs: [Job], limit: Int) -> [Job] {
+        let running = jobs.filter { $0.state == .running }
+        let rest = jobs.filter { $0.state != .running }
+        return Array((running + rest).prefix(max(limit, running.count)))
+    }
+
     public var canIngest: Bool {
         InputClassifier.classify(draft, fileExists: fileExists) != nil
     }
@@ -144,6 +158,23 @@ public final class JobsStore: ObservableObject {
         run(queue.cancel(id: job.id, now: now()))
         sync()
         history.save(jobs)
+    }
+
+    /// Take a finished, failed or cancelled job off the Recent list (the "x" on its row).
+    /// The note stays in the knowledge base; only the list entry goes.
+    public func remove(_ job: Job) {
+        let status: String
+        switch job.state {
+        case .succeeded: status = "ok"
+        case .failed: status = "failed"
+        case .cancelled: status = "cancelled"
+        default: return
+        }
+        guard queue.remove(id: job.id) else { return }
+        if highlightedJobID == job.id { highlightedJobID = nil }
+        sync()
+        history.save(jobs)
+        Analytics.track("job_removed", ["status": .string(status)])
     }
 
     public func canOpenNote(_ job: Job) -> Bool {

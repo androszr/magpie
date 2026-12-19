@@ -76,7 +76,7 @@ class SearchTests(KbCliBase):
         d = json.loads(out)
         self.assertEqual(code, 0)
         self.assertEqual(d["terms"], ["cost"])
-        self.assertEqual(sorted(d["results"][0]), ["hits", "line", "path", "title"])
+        self.assertTrue({"hits", "line", "path", "title"} <= set(d["results"][0]))
         code, out, _ = run("search", "zzqqxx", "--json")
         self.assertEqual((code, json.loads(out)["results"]), (1, []))
 

@@ -7,10 +7,10 @@ import re
 import tempfile
 import unicodedata
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from magpie import kb_index
 from magpie.topics import TOPICS as TOPIC_LIST, TOPIC_SLUGS
@@ -43,6 +43,7 @@ class VideoBlock:
     observations: List[Tuple[str, str, str]] = field(default_factory=list)  # (mm:ss, frame, text)
     thumbs: Dict[str, str] = field(default_factory=dict)  # frame name -> picture file to copy in
     transcript: Optional[str] = None  # rendered "[mm:ss] text" lines; None when there is none
+    frames: List[Tuple[str, str]] = field(default_factory=list)  # (mm:ss, frame): every frame, in order
     slides: Optional[str] = None  # rendered slide record ("[mm:ss] f_0001.jpg \u2014 title: text" lines)
 
     @property
@@ -64,6 +65,17 @@ class Note:
     video: Optional[VideoBlock] = None
     extra_front_matter: Optional[Dict[str, Any]] = None  # additive keys (text, int or bool)
     banner: Optional[str] = None  # a Markdown line shown directly under the front matter
+    sections: List[Tuple[str, str]] = field(default_factory=list)  # (heading, body): "In detail"
+    takeaways: List[str] = field(default_factory=list)  # "What we could try"
+    caveats: List[str] = field(default_factory=list)
+    summary_line: str = ""  # one sentence; front matter `summary` (only when non-empty)
+    vendors: List[str] = field(default_factory=list)
+    models: List[str] = field(default_factory=list)
+    tools: List[str] = field(default_factory=list)
+    tags: List[str] = field(default_factory=list)
+    baseline_relation: str = ""  # one of BASELINE_WORDS; "" when none
+    baseline_note: str = ""
+    source_link: str = ""  # file name of the full text beside the note, "" when none
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -88,13 +100,21 @@ def _q(s: str) -> str:
 
 
 TRANSCRIPT_SUFFIX = ".transcript.md"
+SOURCE_SUFFIX = ".source.md"
+BASELINE_WORDS = {"new": "New", "confirms": "Confirms it", "extends": "Extends it",
+                  "contradicts": "Contradicts it", "unrelated": "Unrelated"}
 
 
 def is_transcript(name: str) -> bool:
     return str(name).endswith(TRANSCRIPT_SUFFIX)
 
 
-_RESERVED_KEYS = ("title", "source", "kind", "ingested", "topics", "transcript")
+def is_source(name: str) -> bool:
+    return str(name).endswith(SOURCE_SUFFIX)
+
+
+_RESERVED_KEYS = ("title", "source", "kind", "ingested", "topics", "transcript",
+                  "summary", "vendors", "models", "tools", "tags", "baseline")
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -127,9 +147,19 @@ def render_note(note: Note, stem: str = "") -> str:
     if v is not None and v.has_sidecar:
         head.append("transcript: %s" % _q(stem + TRANSCRIPT_SUFFIX))
     head += _extra_lines(extra)
+    enrich = []
+    if note.summary_line:
+        enrich.append("summary: %s" % _q(note.summary_line))
+    for key in ("vendors", "models", "tools", "tags"):
+        values = getattr(note, key)
+        if values:
+            enrich.append("%s: [%s]" % (key, ", ".join(_q(x) for x in values)))
+    if note.baseline_relation in BASELINE_WORDS:
+        enrich.append("baseline: %s" % _q(note.baseline_relation))
     banner = ["%s" % note.banner.strip(), ""] if note.banner and note.banner.strip() else []
     lines = head + [
         "topics: [%s]" % ", ".join(_q(t) for t in note.topics),
+    ] + enrich + [
         "---",
         "",
     ] + banner + [
@@ -143,18 +173,38 @@ def render_note(note: Note, stem: str = "") -> str:
         "",
         note.why_it_matters,
         "",
-        "## Key points",
-        "",
     ]
+    if note.baseline_relation in BASELINE_WORDS:
+        lines += ["## Against where we are today", "",
+                  ("**%s.** %s" % (BASELINE_WORDS[note.baseline_relation], note.baseline_note)).strip(), "",
+                  "[Where we are today](../baseline.md)", ""]
+    lines += ["## Key points", ""]
     lines += ["- %s" % p for p in note.key_points]
+    if note.sections:
+        lines += ["", "## In detail"]
+        for heading, body in note.sections:
+            lines += ["", "### %s" % heading, "", body]
+    if note.takeaways:
+        lines += ["", "## What we could try", ""]
+        lines += ["- %s" % t for t in note.takeaways]
+    if note.caveats:
+        lines += ["", "## Caveats", ""]
+        lines += ["- %s" % c for c in note.caveats]
     if v is not None and v.observations:
         lines += ["", "## What the video shows", ""]
         for t, frame, text in v.observations:
             lines.append("- **[%s]** %s" % (t, text))
             if frame in v.thumbs:
                 lines.append("  ![%s](%s-frames/%s)" % (t, stem, frame))
+    if v is not None and any(frame in v.thumbs for _, frame in v.frames):
+        lines += ["", "## Every frame", ""]
+        for t, frame in v.frames:
+            if frame in v.thumbs:
+                lines.append("- **[%s]** ![%s](%s-frames/%s)" % (t, t, stem, frame))
     lines += ["", "## Source details", ""]
     details = list(note.source_details)
+    if note.source_link:
+        details.append("Full text: [source text](%s)" % note.source_link)
     if v is not None and v.has_sidecar:
         details.insert(0, "Transcript: [full transcript](%s%s)" % (stem, TRANSCRIPT_SUFFIX))
     lines += ["- %s" % d for d in details]
@@ -170,7 +220,7 @@ def find_note_by_youtube_id(kb_dir, video_id: str):
     except OSError:
         return None
     for path in files:
-        if path.name.startswith(".") or is_transcript(path.name):
+        if path.name.startswith(".") or is_transcript(path.name) or is_source(path.name):
             continue
         try:
             with open(str(path), "r", encoding="utf-8", errors="replace") as fh:
@@ -261,12 +311,58 @@ def _undo_video(files, frames: Optional[Path]) -> None:
         shutil.rmtree(str(frames), ignore_errors=True)
 
 
-def write_note(kb_dir, note: Note) -> Path:
+def _write_with_side_files(notes: Path, note: Note, base: str,
+                           side_files: Dict[str, Callable[[str], str]],
+                           warnings: List[str]) -> Optional[Path]:
+    """Claim one stem for the note and its side files; the side files are written first,
+    so the note never links to a file that does not exist. None: a side file could not
+    be written (nothing of ours is left behind) and the caller files the note plain."""
+    for n in range(1, 100):
+        stem = base if n == 1 else "%s-%d" % (base, n)
+        target = notes / (stem + ".md")
+        sides = [(notes / (stem + suffix), build) for suffix, build in side_files.items()]
+        if target.exists() or any(p.exists() for p, _ in sides):
+            continue
+        made: List[Path] = []
+        try:
+            for path, build in sides:
+                with open(str(path), "x", encoding="utf-8") as fh:
+                    made.append(path)  # ours from the moment it exists, even if the write fails
+                    fh.write(build(stem))
+        except FileExistsError:
+            _undo_video(made, None)
+            continue
+        except OSError:
+            _undo_video(made, None)
+            path_missing = [p.name for p, _ in sides]
+            warnings.append("source_text_not_saved" if any(is_source(x) for x in path_missing)
+                            else "side_file_not_saved")
+            return None
+        try:
+            return _place_note(notes, target, render_note(replace(
+                note, source_link=next((p.name for p, _ in sides if is_source(p.name)), ""))))
+        except FileExistsError:
+            _undo_video(made, None)
+        except BaseException:
+            _undo_video(made, None)
+            raise
+    raise FileExistsError("no free note name for %s" % base)
+
+
+def write_note(kb_dir, note: Note, side_files: Optional[Dict[str, Callable[[str], str]]] = None,
+               warnings: Optional[List[str]] = None) -> Path:
+    """side_files: {suffix: builder(stem) -> text}, written beside a non-video note.
+    Failures add a warning code to `warnings` and the note is still filed, unlinked."""
     ensure_layout(kb_dir)
     base = "%s-%s" % (note.ingested.isoformat(), slugify(note.title))
     if note.video is not None:
         return _write_video_note(kb_dir, note, base)
-    text = render_note(note)
+    if side_files:
+        got = _write_with_side_files(Path(kb_dir) / "notes", note, base, side_files,
+                                     warnings if warnings is not None else [])
+        if got is not None:
+            return got
+    text = render_note(replace(note, source_link=""))
     notes = Path(kb_dir) / "notes"
     # Write the whole note to a private temp file, then link it into place:
     # a parallel rebuild never sees a half-written note, and link() refuses to

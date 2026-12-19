@@ -93,6 +93,18 @@ class Emitter:
             self.err.write("[%s] %s\n" % (stage, message))
             self.err.flush()
 
+    def title(self, text: str) -> None:
+        """The item's title, as soon as it is known and before the result line."""
+        text = " ".join(str(text or "").split())
+        if not text:
+            return
+        if self.json_mode:
+            self.out.write(json.dumps({"event": "title", "title": text}, ensure_ascii=False) + "\n")
+            self.out.flush()
+        else:
+            self.err.write("[title] %s\n" % (text,))
+            self.err.flush()
+
     def result(self, r: Result) -> None:
         if r.status not in ("ok", "failed"):
             raise ValueError("bad status: %r" % (r.status,))

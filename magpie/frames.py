@@ -8,28 +8,31 @@ from typing import Callable, List, NamedTuple, Sequence, Tuple, TypeVar
 
 from magpie import tools
 
-# A talk is mostly slides: a slide change in a speaker-and-slides layout scores
-# well under 0.3, so the threshold is low; a one-second gap keeps a camera cut
-# or a build animation from flooding the cut, mpdecimate drops a picture that
-# barely differs from the one before (the same slide), and the floor still takes
-# a picture every 15 s. Wide enough that the words on a slide stay readable.
+# A talk is mostly slides: a slide change in a speaker-and-slides layout
+# scores well under 0.3, so the threshold is low; a one-second gap keeps a
+# camera cut or a build animation from flooding the cut, mpdecimate drops a
+# picture that barely differs from the one before (the same slide), and the
+# floor still takes a picture every 3 s, so a fade, an animation or a slow
+# build that never scores as a change is still seen. Wide enough that the
+# words on a slide stay readable.
 #
-# How many are kept grows with the video: ten a minute, never fewer than
-# MIN_FRAMES, never more than MAX_FRAMES (two hours' worth). Only a video that
-# changes more than that loses any, and then the 15-second backup pictures go
-# first (on a talk they are mostly the speaker), slide changes last.
+# How many are kept grows with the video: twenty a minute, never fewer than
+# MIN_FRAMES, never more than MAX_FRAMES (two hours' worth). Only a video
+# that changes more than that loses any, and then the 3-second backup
+# pictures go first (on a talk they are mostly the speaker), slide changes
+# last. The note keeps every one, and every one is read and its slide written
+# down (understand.read_slides). Only when that written record could not be
+# made does Claude open pictures itself: at most LOOK_FRAMES, chosen the same way.
 SCENE_THRESHOLD = 0.1
 SCENE_GAP_SECONDS = 1
-FLOOR_SECONDS = 15
-FRAMES_PER_MINUTE = 10
+FLOOR_SECONDS = 3
+FRAMES_PER_MINUTE = 20
 MIN_FRAMES = 120
-MAX_FRAMES = 1200
+MAX_FRAMES = 2400
+LOOK_FRAMES = 48
 MAX_WIDTH = 1568
-MAX_THUMBNAILS = 6
-THUMB_WIDTH = 480
 PROBE_TIMEOUT = 120
 FRAMES_TIMEOUT = 7200
-THUMB_TIMEOUT = 300
 
 T = TypeVar("T")
 
@@ -74,7 +77,8 @@ def probe(video_path: str, *, ffprobe: str, runner: Callable = tools.quiet_runne
 def select_filter() -> str:
     return ("scale='min(%d,iw)':-2,select='isnan(prev_selected_t)"
             "+gt(scene,%s)*gte(t-prev_selected_t,%d)+gte(t-prev_selected_t,%d)',"
-            "mpdecimate,showinfo" % (MAX_WIDTH, SCENE_THRESHOLD, SCENE_GAP_SECONDS, FLOOR_SECONDS))
+            "mpdecimate,showinfo" % (MAX_WIDTH, SCENE_THRESHOLD, SCENE_GAP_SECONDS,
+                                     FLOOR_SECONDS))
 
 
 def build_ffmpeg_args(ffmpeg: str, video: str, frames_dir: str) -> List[str]:
@@ -117,9 +121,9 @@ def frame_cap(duration_s: float) -> int:
 
 
 def is_floor_pick(prev_t: float, t: float) -> bool:
-    """True when a picture came from the 15-second backup, not a change on
+    """True when a picture came from the 3-second backup, not a change on
     screen: it lands a whole number of floor periods after the one before
-    (more than one when the same-picture filter dropped those between)."""
+    (more than one when mpdecimate dropped those between)."""
     gap = t - prev_t
     k = round(gap / FLOOR_SECONDS)
     return k >= 1 and abs(gap - k * FLOOR_SECONDS) < 0.25
@@ -143,6 +147,11 @@ def thin_for_cap(frames: Sequence[Frame], cap: int) -> List[Frame]:
     return thin_evenly(changes, cap)
 
 
+def look_frames(frames: Sequence[Frame]) -> List[Frame]:
+    """The frames Claude is asked to open: at most LOOK_FRAMES, slide changes first."""
+    return thin_for_cap(frames, LOOK_FRAMES)
+
+
 _FRAME_FILE = re.compile(r"^f_(\d{4,})\.jpg$")
 
 
@@ -162,8 +171,7 @@ def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = t
     if not files or len(files) != len(times):
         raise FramesError("frames_failed", "%d pictures but %d times" % (len(files), len(times)))
     frames = [Frame(n, t) for n, t in zip(files, times)]
-    cap = frame_cap(duration if duration > 0 else frames[-1].t)
-    keep = thin_for_cap(frames, cap)
+    keep = thin_for_cap(frames, frame_cap(duration if duration > 0 else frames[-1].t))
     keep_names = {f.name for f in keep}
     for f in frames:
         if f.name not in keep_names:
@@ -172,31 +180,3 @@ def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = t
             except OSError:
                 raise FramesError("frames_failed", "could not thin the pictures")
     return keep, len(frames)
-
-
-def pick_thumbnails(cited: Sequence[str], limit: int = MAX_THUMBNAILS) -> List[str]:
-    """Only frames Claude cited, once each, thinned evenly to at most `limit`."""
-    unique: List[str] = []
-    for name in cited:
-        if name not in unique:
-            unique.append(name)
-    return thin_evenly(unique, limit)
-
-
-def make_thumbnails(names: Sequence[str], frames_dir: str, out_dir: str, *, ffmpeg: str,
-                    runner: Callable = tools.quiet_runner) -> List[str]:
-    """Scale the chosen frames to THUMB_WIDTH into out_dir; return the names that worked."""
-    os.makedirs(out_dir, exist_ok=True)
-    made = []
-    for name in names:
-        dst = os.path.join(out_dir, name)
-        argv = [ffmpeg, "-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file",
-                "-i", os.path.join(str(frames_dir), name),
-                "-vf", "scale=%d:-2" % THUMB_WIDTH, "-q:v", "4", dst]
-        try:
-            proc = runner(argv, timeout=THUMB_TIMEOUT)
-        except (OSError, tools.TimeoutExpired):
-            continue
-        if proc.returncode == 0 and os.path.isfile(dst):
-            made.append(name)
-    return made

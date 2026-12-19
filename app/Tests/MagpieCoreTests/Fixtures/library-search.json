@@ -1,0 +1,4 @@
+{"terms": ["agent"], "backend": "fts", "results": [
+ {"title": "Agents at work", "path": "/kb/notes/agents.md", "hits": 3, "line": "Agents plan and act.", "score": 1.5, "ingested": "2026-12-01", "kind": "article", "topics": ["agents"]},
+ {"title": "Loose match", "path": "/kb/notes/loose.md", "hits": 1, "line": "", "score": null, "ingested": "2026-11-20", "kind": "video", "topics": [], "future_key": 1}
+]}

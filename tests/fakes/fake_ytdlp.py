@@ -3,10 +3,11 @@
 
 Appends its argv to $FAKE_YTDLP_ARGV_LOG (one JSON list per line) and behaves by
 $FAKE_YTDLP_MODE: ok | bot_check | sign_in | po_token | rate_limited | network |
-unavailable | cookies_unreadable | fail_all | partial_fail_all (writes the
-info JSON and captions, then refuses every attempt) | subs_refused (a request that
-asks for subtitles gets YouTube's 429 on the subtitles and no video, after the info JSON is
-written; one without them behaves as ok but writes no captions).
+unavailable | cookies_unreadable (only a run reading the browser fails) |
+needs_sign_in (a bot check unless the browser's sign-in is read) | captions_429
+(a run asking for subtitles is refused with YouTube's 429) | fail_all |
+partial_fail_all (writes the info JSON and captions, then refuses every attempt) |
+subs_refused (like captions_429, but the info JSON is written before the refusal).
 Extras: FAKE_YTDLP_INFO (a JSON file merged over the canned info), FAKE_YTDLP_VTT
 (captions text file), FAKE_YTDLP_EMPTY (no description, no captions).
 """
@@ -45,6 +46,18 @@ def main():
     cookies = "--cookies-from-browser" in argv
     if cookies and mode != "cookies_unreadable":
         sys.stderr.write("Extracted 42 cookies from chrome\n")
+    if mode == "cookies_unreadable" and not cookies:
+        mode = "ok"
+    if mode == "needs_sign_in_unreadable":
+        mode = "cookies_unreadable" if cookies else ("ok" if skip else "bot_check")
+    if mode == "needs_sign_in":
+        mode = "ok" if cookies else "bot_check"
+    if mode == "captions_429":
+        if "--write-subs" in argv:
+            sys.stderr.write("ERROR: Unable to download video subtitles for 'en': "
+                             "HTTP Error 429: Too Many Requests\n")
+            return 1
+        mode = "ok"
     if mode == "partial_fail_all" and not skip:
         with open(os.path.join(work, vid + ".info.json"), "w") as fh:
             json.dump({"id": vid, "title": "Fake title", "height": 1080}, fh)
@@ -87,7 +100,7 @@ def main():
     if vtt:
         with open(vtt) as fh:
             text = fh.read()
-    if not os.environ.get("FAKE_YTDLP_EMPTY") and not no_vtt:
+    if not os.environ.get("FAKE_YTDLP_EMPTY") and not no_vtt and "--write-subs" in argv:
         with open(os.path.join(work, vid + ".en.vtt"), "w") as fh:
             fh.write(text)
     if not skip:

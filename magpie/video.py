@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from magpie import frames as frames_mod
-from magpie import kb, kb_index, toolpath, tools, transcribe as tr, understand as understand_mod
+from magpie import entities, kb, kb_index, toolpath, tools, transcribe as tr, understand as understand_mod
 from magpie.analytics import track
 from magpie.claude import SubprocessClaude
 from magpie.progress import Result
@@ -237,7 +237,11 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
 
         # -- understanding
         stage = "understanding"
-        emitter.progress("understanding", "reading the words and looking at %d frames" % len(frame_list))
+        # With a slide record the final pass reads that record, no pictures; without one
+        # (every batch failed) it opens at most LOOK_FRAMES pictures itself.
+        offered_frames = frame_list if slides else frames_mod.look_frames(frame_list)
+        offered = [(f.name, tr.fmt_time(f.t)) for f in offered_frames]
+        emitter.progress("understanding", "reading the words and looking at %d frames" % len(offered))
         meta = {"title": metadata.get("title") or Path(video).stem,
                 "channel": metadata.get("channel"), "published": metadata.get("published"),
                 "duration": tr.fmt_time(info.duration) if info.duration else None}
@@ -247,8 +251,9 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             context, chunk_count, more = _context(segments, claude, description, emitter, after)
             warnings.extend(more)
             u = understand_mod.understand_video(
-                context, meta, [(f.name, tr.fmt_time(f.t)) for f in frame_list], frames_dir,
-                claude=claude, slides=slides)
+                context, meta, offered, frames_dir, claude=claude, slides=slides or None,
+                known_names=entities.known_names(kb_dir),
+                baseline_text=entities.read_baseline(kb_dir))
         except understand_mod.UnderstandError as e:
             return fail(e.reason)
         warnings.extend(w for w in u.warnings if w not in warnings)
@@ -258,9 +263,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         emitter.progress("filing", "writing the note")
         hours = info.duration >= 3600
         observations = [(tr.fmt_time(times[f], hours), f, text) for f, text in u.visual_notes]
-        cited = frames_mod.pick_thumbnails([f for f, _ in u.visual_notes])
-        thumb_dir = os.path.join(work, "thumbs")
-        made = frames_mod.make_thumbnails(cited, frames_dir, thumb_dir, ffmpeg=ffmpeg, runner=runner)
+        # Every cut frame goes into the note as it was cut: no second, smaller copy.
+        made = [f.name for f in frame_list if os.path.isfile(os.path.join(frames_dir, f.name))]
         duration_text = ""
         if info.duration:
             duration_text = tr.fmt_time(info.duration, hours)
@@ -268,7 +272,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             duration_text = str(metadata["duration"])
         block = kb.VideoBlock(
             duration=duration_text, observations=observations,
-            thumbs={n: os.path.join(thumb_dir, n) for n in made},
+            thumbs={n: os.path.join(frames_dir, n) for n in made},
+            frames=[(tr.fmt_time(f.t, hours), f.name) for f in frame_list if f.name in set(made)],
             transcript=tr.render_transcript(segments) if segments else None,
             slides=understand_mod.render_slide_record(slides, hours) or None)
         source = str(metadata.get("source") or "file://" + video)
@@ -280,8 +285,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         if duration_text:
             details.append("Duration: %s" % duration_text)
         details.extend(str(d) for d in (extra_details or []))
-        details.append("Looked at %d key frames (%d cut, cap %d), %d described"
-                       % (len(frame_list), cut_count, cap, len(observations)))
+        details.append("Looked at %d of %d key frames (%d cut, cap %d), %d described"
+                       % (len(offered), len(frame_list), cut_count, cap, len(observations)))
         details.append("Slides written down: %d of %d pictures" % (len(slides), len(frame_list)))
         details.append("Words from: %s" % {"mw": "local transcription", "captions": "the video's captions",
                                            "none": "nothing (no spoken words found)"}[source_of])
@@ -296,8 +301,12 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             note = kb.Note(title=u.title, source=source, kind=KIND,
                            ingested=today or date.today(), topics=u.topics, summary=u.summary,
                            why_it_matters=u.why_it_matters, key_points=u.key_points,
+                           sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
                            source_details=details, video=block,
-                           extra_front_matter=extra_front_matter)
+                           extra_front_matter=extra_front_matter,
+                           summary_line=u.summary_line, vendors=u.vendors, models=u.models,
+                           tools=u.tools, tags=u.tags, baseline_relation=u.baseline_relation,
+                           baseline_note=u.baseline_note)
             path = kb.write_note(kb_dir, note)
         except (OSError, ValueError):
             return fail("kb_write_failed")
@@ -317,4 +326,10 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         "slides_truncated": "slides_truncated" in warnings, "visual_notes_count": len(observations),
         "thumbnails_count": len(made), "transcript_chunks": chunk_count,
         "transcript_source": source_of, "truncated": "transcript_truncated" in warnings})
+    track("note_enriched", {
+        "kind": KIND, "vendors_count": len(u.vendors), "models_count": len(u.models),
+        "tools_count": len(u.tools), "tags_count": len(u.tags),
+        "summary_line_from": u.summary_line_from,
+        "baseline_relation": u.baseline_relation or "none",
+        "source_saved": block.transcript is not None})
     return Result("ok", note_path=str(path), title=u.title, kind=KIND, warnings=warnings)

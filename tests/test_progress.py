@@ -28,6 +28,17 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(d, {"event": "progress", "stage": "fetching", "message": "héllo"})
         self.assertIn("héllo", out.getvalue())
 
+    def test_title_line_shape(self):
+        out, err = io.StringIO(), io.StringIO()
+        e = Emitter(True, out, err)
+        e.title("  Two\n words ")
+        e.title("   ")
+        self.assertEqual([json.loads(l) for l in out.getvalue().splitlines()],
+                         [{"event": "title", "title": "Two words"}])
+        out, err = io.StringIO(), io.StringIO()
+        Emitter(False, out, err).title("Hi")
+        self.assertEqual((out.getvalue(), err.getvalue()), ("", "[title] Hi\n"))
+
     def test_unknown_stage_raises(self):
         with self.assertRaises(ValueError):
             Emitter(True, io.StringIO(), io.StringIO()).progress("nope", "x")

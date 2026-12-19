@@ -44,7 +44,7 @@ spawned on judgment when the diff touches its domain through other files.
 |---|---|
 | `magpie-app-reviewer` | `^app/|Package\.(swift|resolved)$|\.entitlements$|Info[A-Za-z-]*\.plist$|MenuBarExtra|LaunchAgent` |
 | `magpie-integration-reviewer` | `^bin/|^scripts/|^\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb)\.py$|^docs/(context|pipeline-contract)\.md$|^analytics/` |
-| `magpie-security-reviewer` | `^magpie/(claude|tools|analytics|settings)\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\.entitlements$` |
+| `magpie-security-reviewer` | `^magpie/(claude|tools|analytics|settings|ask)\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\.entitlements$` |
 
 ## Architecture
 
@@ -80,8 +80,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
 - `magpie.youtube` (2026-12-19, plan
   `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
-  one video through yt-dlp with `--cookies-from-browser <settings.browser>`
-  (never a cookie file). Seams: `runner` (default `tools.quiet_runner`),
+  one video through yt-dlp in Dark Army's scouting reader's order (2026-12-19): signed
+  out first; a caption request refused with YouTube's 429 fetches the video alone
+  (`captions_refused`); a bot check, sign-in wall, PO-token or 429 refusal tries again
+  with `--cookies-from-browser <settings.browser>` (never a cookie file); then captions
+  only. Signed-out first because macOS may refuse Magpie the browser's data folder, and
+  a cookies-first run then died before YouTube was asked. Seams: `runner` (default `tools.quiet_runner`),
   `locate`, `updater`, and injectable clocks; tests use
   `tests/fakes/fake_ytdlp.py`. Concurrency is `fcntl.flock` slot files plus a
   start-gap file in `<settings folder>/locks`. yt-dlp writes into a fresh 0700
@@ -96,19 +100,20 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   --format srt`, never `--persist`; only the engines in `LOCAL_ENGINES` are
   allowed and the check runs before any audio work) and `magpie.frames` (one
   ffmpeg pass: `SCENE_THRESHOLD` 0.1 with a one-second gap, `mpdecimate`, a backup
-  picture every `FLOOR_SECONDS` 15, 1568 px, a cap that grows with the video
-  (`frame_cap`: 10 a minute, 120 to 1,200; backup pictures thinned first),
+  picture every `FLOOR_SECONDS` 3, 1568 px, a cap that grows with the video
+  (`frame_cap`: 20 a minute, 120 to 2,400; backup pictures thinned first),
   pictures paired with `showinfo` times, a count mismatch is `frames_failed`).
   `understand.read_slides` has Claude (`--tools Read --add-dir <frames>`) read
   every picture, 30 per call, beside the transcript of the same moment and
   write down each slide's words; the final note call gets that record with no
-  tools, names frames; code supplies times. The record is kept on the
-  transcript page under `## On screen`.
+  tools, names frames; code supplies times. Only when no record could be made
+  does the final call (and the baseline call) Read at most `LOOK_FRAMES` 48
+  pictures itself. The record is kept on the transcript page under `## On screen`.
   Transcripts over 60,000 characters are summarised in 40,000-character pieces
   (at most 8). Decisions: ffmpeg 9 removed `-vsync`, so the pass uses
   `-fps_mode vfr`; the work folder (`magpie-video-*` in `$TMPDIR`) is removed in a
-  `finally`; thumbnails (480 px, at most 6, only cited frames) and
-  `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
+  `finally`; every kept frame, full size (shown in the note's `## Every frame`
+  timeline), and `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
   transcript. Reasons reuse `unsupported_input` and `not_found` for the plan's
   `unsupported_file` and `file_not_found`.
 - Knowledge base shape (plan `goals/2026-12-19-magpie-foundation/plans/04-kb-shape.md`,
@@ -143,6 +148,34 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `prompts/baseline.md` for strict JSON, validates every claim's evidence in code, and
   writes `<kb_dir>/baseline.md`. An existing page is refused unless `--force`, which
   keeps a dated copy in `<kb_dir>/.backups/` first.
+- Richer notes (plan `goals/2026-12-19-kb-upscale/plans/11-richer-notes.md`, 2026-12-19):
+  the one Claude call that already reads an item also returns `summary_line`, `vendors`,
+  `models`, `tools`, `tags` and, when `<kb>/baseline.md` exists, `baseline_relation` +
+  `baseline_note`. `magpie.entities` (pure helpers) cleans and canonicalises them against the
+  spellings already in the knowledge base; `understand._validate` repairs them and never fails
+  on them. Notes emit the keys only when non-empty (a note without them renders as before),
+  gain the optional `## Against where we are today` section, and an article keeps its full text
+  in `notes/<stem>.source.md` (written first, so a note never links to a missing file;
+  `kb_index.list_notes` skips it like the transcript). Notes filed earlier keep their shape and
+  are not backfilled. The `youtube_ingest` captions fallback uses its own prompt: it files a
+  summary line (derived from the summary when the answer has none) and whatever names or
+  tags the answer carries, never a baseline relation.
+- Search index (plan `goals/2026-12-19-kb-upscale/plans/12-kb-index.md`, 2026-12-19):
+  `magpie.kb_db` keeps a derived SQLite FTS5 index outside the knowledge base
+  (`~/Library/Application Support/Magpie/index/<sha1 of kb path>.sqlite`, `MAGPIE_INDEX_DIR`
+  overrides, tests always set it), refreshed from file sizes and times before each query;
+  `magpie.textfold` is the one folding rule (`ł` is folded in code, FTS5 does not); search is
+  strict then loose (prefix) and falls back to the step 04 scan (`search.find`, `backend`
+  `fts|scan`, `MAGPIE_FORCE_SCAN=1`). `magpie.related` scores shared facts; `kb_index.rebuild`
+  writes `entities/` pages, `entities.md` and a `magpie:related` block per note, and warns
+  `search_index_not_updated` when the index is unusable. Commands: `search` (filters), `related`,
+  `list`, `facets`, `reindex --full`.
+- Ask and digest (plan `goals/2026-12-19-kb-upscale/plans/13-ask.md`, 2026-12-19): `magpie ask`
+  and `magpie digest` (`magpie.ask`) pick notes and passages with step 12's index (plain code, the scan
+  as fallback), number them, and send one prompt to the Mac's Claude with no tools, no folder and an
+  empty working folder; the reply is strict JSON whose source numbers are checked against the numbers
+  issued, then code writes the links. `--save` files a page under `answers/`, which is never a source.
+  Stopwords (English and Polish) are in `magpie.stopwords`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain
@@ -163,7 +196,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   because it must run `python3`, `claude`, `yt-dlp` and `ffmpeg`, read the
   browser's cookies through yt-dlp and write `~/Magpie/Knowledge`; it is
   ad-hoc signed and never distributed. `scripts/build-app.sh` builds
-  `build/Magpie.app` (`LSUIElement`, no Dock icon).
+  `build/Magpie.app` (`LSUIElement`, no Dock icon). `--install` also puts it in `/Applications` through
+  `scripts/install-app.sh`. Right-clicking the menu-bar icon opens a menu with
+  "Rebuild & Restart" (`RebuildController`, plan `RebuildPlan` in `MagpieCore`): it runs
+  `build-app.sh` from the bundle's `MagpieRepoPath` (log `~/Library/Logs/Magpie/rebuild.log`),
+  and on success starts `install-app.sh --wait-pid` and quits; the helper swaps the bundle in
+  and reopens it. A failed build leaves the running copy and shows an alert.
   Step 10 (`menubar-progress`): `JobQueue` (pure scheduler: `max_parallel` from the
   pipeline's settings, oldest waiting job starts first, effects `start/terminate/notify/openNote`)
   is driven by `JobsStore`, which also owns the `Notifier` (the real one,
@@ -172,6 +210,35 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   group, set in `magpie/__main__.py`, and turns SIGTERM into the `cancelled` result).
   `PipelineCommand` runs `settings get --json`, `settings set` and `doctor` off the main
   actor; the app never opens the settings file. Settings and Doctor are `Window` scenes.
+  "Ask in Terminal" (⌘T in the popover) runs `magpie terminal` (`magpie.terminal`, 2026-12-19):
+  it rewrites a small workspace at `<settings folder>/terminal` (a `CLAUDE.md` and the
+  `magpie-kb` skill, which searches through `bin/magpie search --json` and reads `index.md`,
+  topic pages, notes and transcripts, and `.claude/settings.json` naming the knowledge base in
+  `permissions.additionalDirectories`), writes `open-claude.command` and opens it with
+  `open -a Terminal`. The script starts `claude --permission-mode auto` with
+  `ANTHROPIC_API_KEY` unset. Never `--add-dir <kb>`: Claude Code asks whether to trust an
+  `--add-dir` folder on every launch, while the workspace's trust, which covers the folders its
+  settings add, is remembered after the first Yes. Nothing is written into the knowledge base except the index a
+  first run builds.
+  Liquid Glass popover (2026-12-19, design C of the Dark Army canvas "Magpie — Liquid
+  Glass proposals"): on macOS 26+ the panel is `glassEffect(.regular.tint(accent))`
+  through `magpieGlass` in `Signal.swift`; older systems keep the opaque Signal canvas.
+  Nothing inside is glass of its own (no glass on glass): a dashed drop area (links and
+  video files can be dropped, `input_dropped`), a running job drawn as `StageCard` with
+  the steps from `MagpieCore.stageSteps` (video: Fetch, Transcribe, Frames, Understand,
+  File; article: Fetch, Read, Understand, File), and a footer of capsule buttons.
+  Library window (plan `goals/2026-12-19-kb-upscale/plans/14-library-window.md`, 2026-12-19,
+  slug `library-window`): `Window("Magpie Library", id: "library")`, opened from the popover's
+  "Library..." chip (⌘L; the old Library chip is now "Folder", ⌘K). `LibraryStore` (MagpieCore, no
+  AppKit) drives three columns (filters, notes, note + related) and an Ask tab entirely through
+  `bin/magpie search|list|facets|related|ask|digest --json`, run by `ProcessLibraryRunner` in
+  its own process group (`posix_spawn`, cancelling the task stops the child and Claude with it;
+  15 s for quick commands, 330 s for ask and digest). Search runs 250 ms after typing stops and
+  only the latest generation lands; a question runs only on Return, one at a time. No web view:
+  `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
+  http(s) out to the browser and relative links that stay inside the knowledge base. The window
+  reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
+  local only, never a query, question, title or path.
 
 The contract is `docs/pipeline-contract.md`.
 
@@ -240,6 +307,7 @@ the domain reviewers and the audit skill exist:
 - Real tool versions (yt-dlp against YouTube) and YouTube refusing a download.
 - MacWhisper's model list changing.
 - The real knowledge-base folder written by an older build.
+- The Library window on a real screen (it comes forward, lays out readably, feels responsive).
 - The menu-bar icon on a real screen, and the bare `PATH` a Finder-launched app
   gets (`swift test` and `swift run` inherit the terminal's).
 

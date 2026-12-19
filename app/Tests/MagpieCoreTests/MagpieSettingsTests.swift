@@ -53,4 +53,19 @@ final class MagpieSettingsTests: XCTestCase {
         XCTAssertEqual(command.setSetting(arguments: ["settings", "set", "browser", "edge"]), "invalid value for browser: edge")
         XCTAssertEqual(seen.count, 2)
     }
+
+    func testOpenTerminalRunsTheTerminalCommand() {
+        var seen: [[String]] = []
+        let ok = PipelineCommand { args, _ in seen.append(args); return CommandOutput(status: 0, stdout: "", stderr: "") }
+        XCTAssertNil(ok.openTerminal())
+        XCTAssertEqual(seen, [["terminal"]])
+        let missing = PipelineCommand { _, _ in
+            CommandOutput(status: 1, stdout: "", stderr: "error: the claude command was not found; install Claude Code first\n")
+        }
+        XCTAssertEqual(missing.openTerminal(), "the claude command was not found; install Claude Code first")
+        let silent = PipelineCommand { _, _ in CommandOutput(status: 1, stdout: "", stderr: "") }
+        XCTAssertEqual(silent.openTerminal(), "Magpie could not open Terminal.")
+        let slow = PipelineCommand { _, _ in CommandOutput(status: 15, stdout: "", stderr: "", timedOut: true) }
+        XCTAssertEqual(slow.openTerminal(), "Magpie could not open Terminal in time.")
+    }
 }

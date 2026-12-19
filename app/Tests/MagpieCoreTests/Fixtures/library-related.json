@@ -1,0 +1,4 @@
+{"note": "/kb/notes/agents.md", "results": [
+ {"title": "Second", "path": "/kb/notes/second.md", "score": 2.0, "shared": ["vendor: Anthropic", "tag: agents"], "duplicate": false},
+ {"title": "Agents again", "path": "/kb/notes/again.md", "score": 3.0, "shared": [], "duplicate": true}
+]}

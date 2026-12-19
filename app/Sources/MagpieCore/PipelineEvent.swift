@@ -22,6 +22,8 @@ public struct PipelineResult: Equatable {
 
 public enum PipelineEvent: Equatable {
     case progress(stage: String, message: String)
+    /// The item's title, sent as soon as the pipeline knows it (a YouTube link: before the download).
+    case title(String)
     case result(PipelineResult)
     case unknown(type: String)
 
@@ -31,6 +33,11 @@ public enum PipelineEvent: Equatable {
         switch type {
         case "progress":
             return .progress(stage: object["stage"] as? String ?? "", message: object["message"] as? String ?? "")
+        case "title":
+            guard let title = nonEmpty((object["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                return .unknown(type: type)
+            }
+            return .title(title)
         case "result":
             let ok = (object["status"] as? String) == "ok"
             var error = object["error"] as? String

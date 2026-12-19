@@ -162,6 +162,11 @@ def classify(stderr_text: str) -> Reason:
     return Reason.unknown
 
 
+#: yt-dlp refusals a sign-in may get past (Dark Army's scouting reader, the same rule).
+_SIGN_IN_REASONS = (Reason.bot_check, Reason.sign_in_required, Reason.po_token,
+                    Reason.rate_limited)
+
+
 def cookies_extracted(text: str) -> int:
     """The N of 'Extracted N cookies from <browser>', read before scrubbing."""
     best = 0
@@ -183,7 +188,8 @@ def build_ytdlp_args(ytdlp_path: str, video_id: str, work_dir: Any, browser: Opt
     args = [ytdlp_path, "--ignore-config", "--no-playlist", "--no-progress", "--newline"]
     if browser is not None:
         args += ["--cookies-from-browser", normalize_browser(browser)[0]]
-    args += ["--socket-timeout", "30", "--retries", "3", "--fragment-retries", "3", "--write-info-json"]
+    args += ["--socket-timeout", "30", "--retries", "3", "--fragment-retries", "3",
+             "--write-info-json"]
     if captions or captions_only:
         args += ["--write-subs", "--write-auto-subs",
                  "--sub-langs", "en,en-orig,.*-orig,-live_chat", "--sub-format", "vtt/best",
@@ -496,25 +502,38 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                         return 127, "tool_missing\n"
                     return proc.returncode, (proc.stderr or "") + "\n" + (proc.stdout or "")
 
-                code, text = attempt(False, True)
+                # Dark Army's order (its scouting reader works on the same Mac): signed out
+                # first; the browser's sign-in is read only when YouTube asks for one, so a
+                # browser macOS will not let Magpie read never blocks a public video.
+                code, text = attempt(False, False)
                 seen_cookies = max(seen_cookies, cookies_extracted(text))
                 output_tail = text
                 video, captions, info_path, info = _collect(work, out_dir, video_id, True)
-                first_text, retried = text, False
+                first_text, with_captions = text, True
                 if video is None and code != 127 and captions_refused(text):
-                    retried = True
-                    # A refused caption request aborts the whole download, yet the voice is
-                    # transcribed here anyway: fetch the video alone, signed in, before anything else.
+                    # The voice is transcribed locally anyway: fetch the video alone.
+                    with_captions = False
                     warnings.append("captions_refused")
                     _clear(work)
-                    code, text = attempt(False, True, captions=False)
-                    seen_cookies = max(seen_cookies, cookies_extracted(text))
-                    output_tail = output_tail + "\n" + text
+                    code, text = attempt(False, False, captions=False)
+                    output_tail += "\n" + text
                     video, captions2, info_path2, info2 = _collect(work, out_dir, video_id, True)
-                    # Keep what the first attempt already saved when the retry brings none.
+                    captions = captions2 or captions
                     if info_path2 is not None:
                         info_path, info = info_path2, info2
+                signed_in = False
+                if video is None and code != 127 and classify(text) in _SIGN_IN_REASONS:
+                    signed_in = True
+                    _clear(work)
+                    code, text = attempt(False, True, captions=with_captions)
+                    seen_cookies = max(seen_cookies, cookies_extracted(text))
+                    output_tail += "\n" + text
+                    if seen_cookies == 0:
+                        warnings.append("cookies_not_read")
+                    video, captions2, info_path2, info2 = _collect(work, out_dir, video_id, True)
                     captions = captions2 or captions
+                    if info_path2 is not None:
+                        info_path, info = info_path2, info2
                 if video is not None:
                     result.status = "video"
                     if code != 0:
@@ -524,19 +543,19 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                         _fail(result, Reason.tool_missing)
                         return
                     reason = classify(text)
-                    if retried and reason not in _FALLBACK_REASONS:
+                    if not with_captions and reason not in _FALLBACK_REASONS:
                         # The retry's own words may say nothing useful: keep the first attempt's cause.
                         reason = classify(first_text)
                     if reason is Reason.unknown and code == 0:
                         warnings.append("no_video_file")
                     result.reason = reason.value
-                    if reason in _FALLBACK_REASONS:
+                    if reason in _FALLBACK_REASONS or captions_refused(text):
                         _clear(work)
-                        code2, text2 = attempt(True, reason is not Reason.cookies_unreadable)
+                        code2, text2 = attempt(True, signed_in and reason is not Reason.cookies_unreadable)
                         seen_cookies = max(seen_cookies, cookies_extracted(text2))
                         output_tail = output_tail + "\n" + text2
                         _, captions2, info_path2, info2 = _collect(work, out_dir, video_id, False)
-                        # Keep what the full attempt already saved when the retry brings nothing.
+                        # Keep what the earlier attempts already saved when the retry brings nothing.
                         if info_path2 is not None:
                             info_path, info = info_path2, info2
                         captions = captions2 or captions
@@ -564,8 +583,6 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
         if result.reason == Reason.cookies_unreadable.value:
             result.hint = cookies_hint(browser)
         result.cookies_read = seen_cookies > 0
-        if not result.cookies_read and result.reason != Reason.busy.value:
-            warnings.append("cookies_not_read")
         fmt = str(result.info.get("format_note") or "")
         result.premium_format = result.status == "video" and "premium" in fmt.lower()
     if result.status == "video":
