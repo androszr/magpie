@@ -90,7 +90,8 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `tests/fakes/fake_ytdlp.py`. Concurrency is `fcntl.flock` slot files plus a
   start-gap file in `<settings folder>/locks`. yt-dlp writes into a fresh 0700
   `.work-<id>-<random>` folder per run (Magpie's own stale ones, older than a slot wait plus two runs, are swept); its raw info JSON is never kept, only an allow-listed
-  `<id>.info.json`. On a refusal it falls back to captions + description. The
+  `<id>.info.json`. When YouTube refuses only the captions (a subtitle 429) it fetches the
+  video again without them; on any other refusal it falls back to captions + description. The
   hidden `magpie fetch-video` command exercises it.
 - Video pipeline (plan `goals/2026-12-19-magpie-foundation/plans/06-video-local.md`,
   2026-12-19): `magpie.video.ingest_video` (registered for `video` through
@@ -98,16 +99,23 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `magpie.transcribe` (ffmpeg pulls 16 kHz mono WAV; `mw transcribe --model <m>
   --format srt`, never `--persist`; only the engines in `LOCAL_ENGINES` are
   allowed and the check runs before any audio work) and `magpie.frames` (one
-  ffmpeg pass: `SCENE_THRESHOLD` 0.3, `FLOOR_SECONDS` 30, `MAX_FRAMES` 24, pictures
-  paired with `showinfo` times, a count mismatch is `frames_failed`). Claude
-  gets `--tools Read --add-dir <frames>` and names frames; code supplies times.
+  ffmpeg pass: `SCENE_THRESHOLD` 0.1 with a one-second gap, `mpdecimate`, a backup
+  picture every `FLOOR_SECONDS` 3, 1568 px, a cap that grows with the video
+  (`frame_cap`: 20 a minute, 120 to 2,400; backup pictures thinned first),
+  pictures paired with `showinfo` times, a count mismatch is `frames_failed`).
+  `understand.read_slides` has Claude (`--tools Read --add-dir <frames>`) read
+  every picture, 30 per call, beside the transcript of the same moment and
+  write down each slide's words; the final note call gets that record with no
+  tools, names frames; code supplies times. Only when no record could be made
+  does the final call (and the baseline call) Read at most `LOOK_FRAMES` 48
+  pictures itself. The record is kept on the transcript page under `## On screen`.
   Transcripts over 60,000 characters are summarised in 40,000-character pieces
   (at most 8). Decisions: ffmpeg 9 removed `-vsync`, so the pass uses
   `-fps_mode vfr`; the work folder (`magpie-video-*` in `$TMPDIR`) is removed in a
-  `finally`; thumbnails (480 px, at most 6, only cited frames) and
-  `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
+  `finally`; every kept frame, full size (shown in the note's `## Every frame`
+  timeline), and `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
   transcript. Reasons reuse `unsupported_input` and `not_found` for the plan's
-  `unsupported_file` and `file_not_found`.
+  `unsupported_file` and `file_not_found`. Decision 2026-12-19 (`refuse-playlist-video-formats`): `magpie.media_input` is the one list of demuxers ffmpeg and ffprobe may open (`mov`, `matroska`); every call passes it as `-format_whitelist`, and `frames.probe` refuses anything else as `unsupported_video_format` before any decode.
 - Knowledge base shape (plan `goals/2026-12-19-magpie-foundation/plans/04-kb-shape.md`,
   2026-12-19, slug `kb-shape`): `magpie.topics` is the one list of the five
   topics; `magpie.kb_index` rebuilds `index.md`, `topics/<topic>.md` and each
@@ -130,7 +138,7 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   transcript, and `extra_front_matter` (`youtube_id, channel, duration, duration_seconds,
   upload_date, video_read`). A refused download that left info or captions files a
   captions-only note with a banner and `video_read: false`; no captions and no description
-  is `nothing_to_read`. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
+  is `nothing_to_read`. The item's own details (title, author or channel, date, site, duration) reach Claude between `<<<ITEM_DETAILS_START>>>`/`<<<ITEM_DETAILS_END>>>` through `understand.details_block`, explained as untrusted, in all three prompt builders; chapters and tags never enter a note prompt. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
   repeat is reported, never re-filed (no `--refresh`). Tests fake the seams through
   `youtube_ingest.SEAMS`.
 - Baseline role (plan `goals/2026-12-19-magpie-foundation/plans/08-baseline.md`,
@@ -244,11 +252,13 @@ Decisions, all 2026-12-19:
 - The Claude child process has `ANTHROPIC_API_KEY` stripped from its
   environment, so the CLI always uses the Mac's own sign-in (plan
   `goals/2026-12-19-magpie-foundation/plans/01-foundation.md`).
-- The Claude child runs with `--restricted` and always from an empty temporary
-  folder (`magpie/claude.py` makes one when the caller gave none), so the
-  person's own Claude settings, allow rules and hooks never apply to a call
-  reading outside text; `--bare` is rejected because it disables the Mac's
-  sign-in (plan `plans/2026-12-19-lock-down-claude-call.md`).
+- Every `claude -p` child gets `--setting-sources "" --restricted` from the one `ISOLATION_FLAGS`
+  constant in `magpie/claude.py` and always starts in an empty temporary folder (made there when the
+  caller gave none), so the person's user, project and local settings, allow rules and hooks never
+  reach a child reading untrusted text, and Read stays inside that folder and the `--add-dir`
+  folders (plans `claude-child-setting-isolation`, `plans/2026-12-19-lock-down-claude-call.md`).
+  Not `--bare`: it skips the keychain sign-in. Residual: plugins are still listed, but no hook
+  runs. Ask in Terminal is unchanged on purpose.
 - The five iOS build, test and guard gates and the two iOS workflows were
   removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
   stay on disk, dormant, and nothing runs them (same plan).

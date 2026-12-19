@@ -245,6 +245,62 @@ class DownloadTests(FakeEnv):
                 self.assertIn("--cookies-from-browser", calls[-1])
             self.assertTrue(r.info_path.is_file())
 
+    def test_captions_refused_matches_only_subtitle_429(self):
+        self.assertTrue(youtube.captions_refused(
+            "ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests"))
+        self.assertFalse(youtube.captions_refused("ERROR: unable to download: HTTP Error 429: Too Many Requests"))
+        self.assertFalse(youtube.captions_refused("subtitles written"))
+
+    def test_captions_refused_needs_one_line_naming_both(self):
+        self.assertFalse(youtube.captions_refused(
+            "WARNING: There are no subtitles for the requested languages\n"
+            "ERROR: unable to download video data: HTTP Error 429: Too Many Requests"))
+        self.assertFalse(youtube.captions_refused(
+            "[info] Writing video subtitles to: /w/ab429cd.en.vtt\n"
+            "ERROR: [youtube] ab429cd: Sign in to confirm you're not a bot"))
+
+    def test_args_without_captions(self):
+        argv = youtube.build_ytdlp_args("yt-dlp", VID, "/w", "chrome", False, captions=False)
+        for flag in ("--write-subs", "--write-auto-subs", "--sub-langs", "--sleep-subtitles"):
+            self.assertNotIn(flag, argv)
+        self.assertIn("--cookies-from-browser", argv)
+        self.assertIn("--write-info-json", argv)
+        self.assertIn("--write-subs", youtube.build_ytdlp_args("yt-dlp", VID, "/w", "chrome", False))
+        self.assertIn("--write-subs", youtube.build_ytdlp_args("yt-dlp", VID, "/w", "chrome", True, captions=False))
+
+    def test_refused_captions_still_fetch_the_video(self):
+        self.mode("subs_refused")
+        r = self.go()
+        calls = self.calls()
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--write-subs", calls[0])
+        self.assertNotIn("--write-subs", calls[1])
+        self.assertNotIn("--skip-download", calls[1])
+        self.assertNotIn("--cookies-from-browser", calls[1])  # signed out first, as on main
+        self.assertEqual(r.status, "video")
+        self.assertIn("captions_refused", r.warnings)
+        self.assertIsNone(r.reason)
+        self.assertTrue(r.video_path.is_file())
+        self.assertNotIn(SECRET, json.dumps(r.to_dict()))
+
+    def test_a_failed_retry_still_falls_back_to_captions(self):
+        # The retry (no captions requested) fails with words that classify as unknown.
+        self.mode("subs_refused")
+
+        def runner(argv, timeout=None, env=None, **kw):
+            proc = subprocess.run(argv, capture_output=True, text=True, env=env)
+            if "--write-subs" not in argv and "--skip-download" not in argv:
+                for f in Path(argv[argv.index("-o") + 1]).parent.glob("*.mp4"):
+                    f.unlink()
+                return subprocess.CompletedProcess(argv, 1, "", "ERROR: something odd")
+            return proc
+        r = youtube.download("https://youtu.be/%s" % VID, self.out, settings=self.settings,
+                             locate=self.locate, runner=runner, updater=lambda s, l: None,
+                             sleep=lambda s: None, wall=lambda: 1e9)
+        self.assertEqual(r.status, "captions_only")
+        self.assertEqual(r.reason, "rate_limited")
+        self.assertIn("captions_refused", r.warnings)
+
     def test_unavailable_does_not_fall_back(self):
         self.mode("unavailable")
         r = self.go()

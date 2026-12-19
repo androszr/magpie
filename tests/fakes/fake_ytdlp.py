@@ -6,7 +6,8 @@ $FAKE_YTDLP_MODE: ok | bot_check | sign_in | po_token | rate_limited | network |
 unavailable | cookies_unreadable (only a run reading the browser fails) |
 needs_sign_in (a bot check unless the browser's sign-in is read) | captions_429
 (a run asking for subtitles is refused with YouTube's 429) | fail_all |
-partial_fail_all (writes the info JSON and captions, then refuses every attempt).
+partial_fail_all (writes the info JSON and captions, then refuses every attempt) |
+subs_refused (like captions_429, but the info JSON is written before the refusal).
 Extras: FAKE_YTDLP_INFO (a JSON file merged over the canned info), FAKE_YTDLP_VTT
 (captions text file), FAKE_YTDLP_EMPTY (no description, no captions).
 """
@@ -62,6 +63,16 @@ def main():
             json.dump({"id": vid, "title": "Fake title", "height": 1080}, fh)
         with open(os.path.join(work, vid + ".en.vtt"), "w") as fh:
             fh.write("WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n")
+    no_vtt = False
+    if mode == "subs_refused":
+        if "--write-subs" in argv:
+            with open(os.path.join(work, vid + ".info.json"), "w") as fh:
+                json.dump({"id": vid, "title": "Fake title", "height": 1080}, fh)
+            sys.stderr.write("ERROR: Unable to download video subtitles for 'en': "
+                             "HTTP Error 429: Too Many Requests\n")
+            sys.stderr.write("Cookie: SAPISID=" + SECRET + "\n")
+            return 1
+        mode, no_vtt = "ok", True
     if mode != "ok" and not (skip and mode not in ("fail_all", "partial_fail_all")):
         sys.stderr.write(CANNED.get(mode, CANNED["bot_check"]) + "\n")
         sys.stderr.write("Cookie: SAPISID=" + SECRET + "\n")
@@ -89,7 +100,7 @@ def main():
     if vtt:
         with open(vtt) as fh:
             text = fh.read()
-    if not os.environ.get("FAKE_YTDLP_EMPTY") and "--write-subs" in argv:
+    if not os.environ.get("FAKE_YTDLP_EMPTY") and not no_vtt and "--write-subs" in argv:
         with open(os.path.join(work, vid + ".en.vtt"), "w") as fh:
             fh.write(text)
     if not skip:

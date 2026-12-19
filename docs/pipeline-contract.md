@@ -119,22 +119,40 @@ Another existing file type is `unsupported_input`; a missing file is `not_found`
 - `frames_failed`: ffmpeg failed, or the pictures written and the `pts_time`
   lines of `showinfo` did not match one to one.
 - `unsupported_content`: ffprobe could not read the file as a video.
+- `unsupported_video_format`: ffprobe reports a demuxer other than `mov` (mp4, mov,
+  m4v) or `matroska` (mkv, webm), or refused one; playlists and file lists such as
+  hls and concat are never opened (also an empty ffprobe answer where no allowed
+  demuxer tried the file; a damaged mp4 or mkv stays `unsupported_content`). Checked before any sound or picture is read.
+  Every ffmpeg and ffprobe call passes `-protocol_whitelist file -format_whitelist
+  mov,matroska` (`magpie.media_input`).
 - Also `tool_missing` (ffmpeg or ffprobe absent), `claude_failed`,
   `invalid_claude_output`, `kb_write_failed`.
 - Warnings: `no_audio` (no sound track, frames only), `no_speech`,
   `transcript_from_captions`, `transcript_truncated` (more than 8 pieces of
   about 40,000 characters: only the first 8 are read), `visual_note_unknown_frame`,
-  `no_visual_notes`.
+  `no_visual_notes`, `slides_partly_read` (some pictures could not be read; their
+  slides are missing from the record), `slides_truncated` (the slide record passed
+  to the final call was over 200,000 characters: the last slides went by time only),
+  `frames_thinned` (ffmpeg cut more pictures than the cap allows).
 
-Frames: ffmpeg scene detection (`gt(scene,0.3)`) plus one every 30 s, at most 24
-(thinned evenly, first and last kept). Claude may Read only that folder
-(`--tools Read --add-dir <frames>`), names frames by file name, and code
-supplies each time. A transcript up to 60,000 characters goes in one pass;
+Frames: ffmpeg scene detection on a small change (`gt(scene,0.1)`, at most one a
+second), `mpdecimate` to drop a repeat of the same picture, and a backup picture
+every 3 s, 1568 px wide. The cap grows with the video (`frame_cap`: twenty a minute,
+never fewer than 120, never more than 2,400); over it the 3-second backup
+pictures go first, slide changes last (first and last picture always kept). Every
+kept picture is then read by Claude in batches of 30 (`--tools Read --add-dir
+<frames>`, at most 80 batches per video) beside the transcript lines of the same
+time, and the words on each slide are written down. The final note call gets that
+slide record, no tools and no folder; it names frames by file name, and code
+supplies each time. When no record could be made (every batch failed) it Reads
+at most `LOOK_FRAMES` (48) pictures itself, backup pictures dropped first. A transcript up to 60,000 characters goes in one pass;
 longer ones are summarised piece by piece first. The note gains `## What the
-video shows`, front-matter `kind: video`, `duration`, `transcript`, up to 6
-thumbnails in `notes/<stem>-frames/` and the page `notes/<stem>.transcript.md`
-(never indexed as a note). `captions` (SRT/VTT text or segments) is the fallback
-when there is no sound or `mw` fails.
+video shows`, front-matter `kind: video`, `duration`, `transcript`, every kept
+frame full size in `notes/<stem>-frames/` (listed under `## Every frame`) and the page `notes/<stem>.transcript.md`
+(never indexed as a note). That page ends with `## On screen`: one line per
+picture, `[mm:ss] f_0001.jpg — <title>: <the slide's words>`; it is written when
+there is a transcript or a slide record. `captions` (SRT/VTT text or segments) is the
+fallback when there is no sound or `mw` fails.
 
 ## YouTube link ingest (step 07)
 
@@ -250,7 +268,11 @@ duration, height and similar; never formats, headers or cookies), `reason`,
 `not_a_video`, `unknown`; on `captions_only` it is the refusal that forced the
 fallback and the warning `video_not_downloaded` is present. Other warnings:
 `ytdlp_update_failed`, `browser_setting_invalid`, `ffmpeg_missing`,
-`cookies_stale`, `cookies_not_read`, `ytdlp_nonzero_exit`, `no_video_file`.
+`cookies_stale`, `cookies_not_read`, `ytdlp_nonzero_exit`, `no_video_file`,
+`captions_refused`: YouTube answered the subtitle request with 429 and no video came, so
+the video is fetched again at once, signed in, without `--write-subs` (the caption
+files and `--sleep-subtitles` are left out); only if that also yields no video does
+the captions-only fallback run. The plain `rate_limited` refusal does not trigger it.
 Step 07 maps `failed` reasons into the ingest `error` field. The hidden command
 `magpie fetch-video <url> --out DIR [--json]` (absent from `--help`) prints it;
 exit 0 for `video` and `captions_only`, 1 for `failed`, 2 for a bad link.
@@ -440,22 +462,25 @@ matter `title`, `kind: "answer"`, `asked`, `mode` and relative links (`../notes/
 ## Claude invocation
 
 Only the Mac's own `claude` CLI, never an API key or an SDK, with the prompt on
-stdin. Two exact argument lists, both ending in the same three flags:
+stdin. Two exact argument lists, both starting with the same isolation flags:
 
 - No tools, for untrusted text with no pictures (article, ask and digest, the
   captions fallback, transcript summaries):
-  `claude -p --output-format json --tools "" --restricted --strict-mcp-config --permission-prompts none`
+  `claude -p --output-format json --setting-sources "" --restricted --strict-mcp-config --permission-prompts none --tools ""`
 - Read only, for video and baseline, with the frames folder:
-  `claude -p --output-format json --tools Read --restricted --strict-mcp-config --permission-prompts none --add-dir <frames>`
+  `claude -p --output-format json --setting-sources "" --restricted --strict-mcp-config --permission-prompts none --tools Read --add-dir <frames>`
 
 The child always starts in an empty temporary working folder (the caller's, or
 one `magpie/claude.py` makes and removes when it was given none), never the
-folder Magpie was launched from. `--restricted` ignores the user's, the
-project's and the local Claude settings (allow rules, hooks, env) and confines
-Read to the working folder and the `--add-dir` folders. `--strict-mcp-config`
-with no `--mcp-config` loads no MCP servers. `--permission-prompts none` denies
-anything that would prompt. `--bare` is not used: it disables the Mac's own
-sign-in.
+folder Magpie was launched from. `--setting-sources ""` and `--restricted` load
+no user, project or local settings, so no permission rules, extra directories,
+permission mode, hooks or settings `env` from the person's Claude setup apply;
+`--restricted` also confines Read to the working folder and the `--add-dir`
+folders. Plugins may still be listed, but no hook runs and no tool exists to use
+them; managed settings still apply. `--strict-mcp-config` with no `--mcp-config`
+loads no MCP servers. `--permission-prompts none` denies anything that would
+prompt. `--bare` is not used: it skips the keychain sign-in.
+`scripts/claude_isolation_canary.py [--control]` is the opt-in live check.
 
 The child environment drops `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX`.

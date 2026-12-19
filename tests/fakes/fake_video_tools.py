@@ -31,8 +31,14 @@ def main(argv):
         Path(args[args.index("-o") + 1]).write_text((FIX / "sample.srt").read_text())
     elif name == "claude":
         prompt = sys.stdin.read()
+        if "<<<SLIDE_TRANSCRIPT_START>>>" in prompt:
+            names = list(dict.fromkeys(re.findall(r"f_\d{4,}\.jpg", prompt.split("<<<SLIDE_TRANSCRIPT_START>>>")[0])))
+            slides = [{"frame": n, "title": "Slide " + n[2:-4], "text": "Words on %s" % n} for n in names]
+            sys.stdout.write(json.dumps({"type": "result", "is_error": False,
+                                         "result": json.dumps({"slides": slides})}))
+            return 0
         obj = json.loads((FIX / "understanding.json").read_text())
-        frames = list(dict.fromkeys(re.findall(r"f_\d{4}\.jpg", prompt)))
+        frames = list(dict.fromkeys(re.findall(r"f_\d{4,}\.jpg", prompt)))
         obj["visual_notes"] = [{"frame": f, "observation": "Slide shown in %s." % f} for f in frames[:2]]
         sys.stdout.write(json.dumps({"type": "result", "is_error": False, "result": json.dumps(obj)}))
     return 0

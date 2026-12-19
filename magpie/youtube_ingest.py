@@ -271,6 +271,7 @@ _WARNING_TEXT = {
     "ytdlp_update_failed": "Couldn't refresh the video downloader this week; used the installed version.",
     "cookies_not_read": "Magpie could not read your YouTube sign-in from %s, so the download ran signed out (ads, no Premium formats).",
     "cookies_stale": "Your YouTube sign-in in %s looks out of date; open YouTube there and sign in again.",
+    "captions_refused": "YouTube refused the captions, so the video was fetched without them and its words were transcribed on this Mac.",
     "browser_setting_invalid": "The browser setting was not one Magpie knows; it used chrome.",
 }
 
@@ -397,12 +398,9 @@ def _fallback_prompt(meta: Dict[str, Any], body: str, error: str = "") -> str:
     head = prompts.load("mission.md").rstrip() + "\n\n" + prompts.load("youtube-fallback.md") \
         .replace("@@TOPICS@@", topics).replace("@@START@@", understand.START) \
         .replace("@@END@@", understand.END)
-    lines = ["Kind: video (captions and description only)"]
-    for label, key in (("Detected title", "title"), ("Channel", "channel"),
-                       ("Published", "published"), ("Duration", "duration")):
-        if meta.get(key):
-            lines.append("%s: %s" % (label, understand._defang(" ".join(str(meta[key]).split()))))
-    out = (head.rstrip() + "\n\n" + "\n".join(lines) + "\n\n" + understand.START + "\n"
+    details = understand.details_block(meta, understand.VIDEO_FIELDS)
+    out = (head.rstrip() + "\n\nKind: video (captions and description only)"
+           + ("\n\n" + details if details else "") + "\n\n" + understand.START + "\n"
            + understand._defang(body) + "\n" + understand.END + "\n")
     if error:
         out += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error
