@@ -32,6 +32,7 @@ Never the URL, path, title or note text.
 | `settings_changed` (app) | a setting is saved from the Settings window | `key` kb_dir\|browser\|max_parallel\|open_when_done, plus `browser` or `max_parallel` for those keys, never the folder path | Which settings do people change? | `live` |
 | `doctor_opened` | the Doctor window runs the check | `missing_count` | Do people hit missing tools? | `live` |
 | `kb_folder_opened` | "Open knowledge base" is pressed | `existed` bool | Is the folder visited from the menu? | `live` |
+| `kb_terminal_opened` | `magpie terminal` (the menu's "Ask in Terminal") tried to open a Claude session on the knowledge base | `outcome` opened\|claude_missing\|open_failed | Is the knowledge base asked questions from the terminal, and does the launch work? | `live` |
 | `kb_reindexed` | the index and topic pages were rebuilt | `trigger` ingest\|command\|open, `notes_bucket` 0\|1-9\|10-49\|50+, `changed_count`, `duration_ms` | Is the automatic rebuild running, and how much does it touch? | `live` |
 | `kb_reindex_failed` | a rebuild raised or left a page untouched | `trigger`, `reason` lock_timeout\|write_error\|markers_broken | Does the rebuild ever fail? | `live` |
 | `kb_searched` | `magpie search` runs | `terms_count`, `results_count`, `json` bool | Does search find things? | `live` |

@@ -6,6 +6,7 @@ struct PopoverView: View {
     @ObservedObject var store: JobsStore
     @Environment(\.openWindow) private var openWindow
     @State private var noKnowledgeBase = false
+    @State private var terminalError: String?
     @State private var rebuilding = RebuildController.shared.isBuilding
     @FocusState private var fieldFocused: Bool
 
@@ -151,6 +152,14 @@ struct PopoverView: View {
                 noKnowledgeBase = !store.openKnowledgeBase()
             }
             .keyboardShortcut("k", modifiers: .command)
+            if let terminalError {
+                Text(terminalError)
+                    .font(Signal.prose(11)).foregroundStyle(Signal.attention)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Signal.Space.sm).padding(.bottom, 4)
+            }
+            SignalMenuRow(icon: "terminal", title: "Ask in Terminal", hint: "\u{2318}T") { openTerminal() }
+                .keyboardShortcut("t", modifiers: .command)
             SignalMenuRow(icon: "stethoscope", title: "Doctor\u{2026}", hint: "\u{2318}D") { show("doctor") }
                 .keyboardShortcut("d", modifiers: .command)
             SignalMenuRow(icon: "gearshape", title: "Settings\u{2026}", hint: "\u{2318},") { show("settings") }
@@ -171,6 +180,15 @@ struct PopoverView: View {
         }
         .padding(Signal.Space.sm)
         .background(Signal.surface)
+    }
+
+    private func openTerminal() {
+        terminalError = nil
+        let command = AppContext.command
+        Task.detached {
+            let error = command.openTerminal()
+            await MainActor.run { terminalError = error }
+        }
     }
 
     private func show(_ id: String) {

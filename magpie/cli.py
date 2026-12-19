@@ -1,4 +1,4 @@
-"""The one command: ingest | doctor | settings | reindex | search | open."""
+"""The one command: ingest | doctor | settings | reindex | search | open | terminal."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,7 @@ from magpie import ingest as ingest_mod
 from magpie import settings as settings_mod
 from magpie import kb_index
 from magpie import search as search_mod
+from magpie import terminal as terminal_mod
 from magpie import toolpath
 from magpie import tools as tools_mod
 from magpie.analytics import track
@@ -33,7 +34,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,open}")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,open,terminal}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -68,7 +69,10 @@ def build_parser(stdout, stderr):
     opn = sub.add_parser("open", help="open the knowledge base folder in Finder")
     opn.add_argument("--kb", default=None, help="knowledge-base folder")
 
-    for sp in [ing, doc, st, get, setp, rei, sea, opn]:
+    ter = sub.add_parser("terminal", help="open Terminal on a Claude session that can read the knowledge base")
+    ter.add_argument("--kb", default=None, help="knowledge-base folder")
+
+    for sp in [ing, doc, st, get, setp, rei, sea, opn, ter]:
         sp._stderr = stderr
     return p
 
@@ -222,6 +226,32 @@ def _cmd_open(args, stdout, stderr) -> int:
     return 0
 
 
+def _cmd_terminal(args, stdout, stderr) -> int:
+    from pathlib import Path
+    kb_dir = _kb_arg(args)
+    claude = toolpath.find_tool("claude")
+    if not claude:
+        track("kb_terminal_opened", {"outcome": "claude_missing"})
+        stderr.write("error: the claude command was not found; install Claude Code first\n")
+        return 1
+    Path(kb_dir).mkdir(parents=True, exist_ok=True)
+    if not (Path(kb_dir) / "index.md").is_file():
+        kb_index.run_reindex(kb_dir, "open", False, None, stderr)
+    script = terminal_mod.prepare(kb_dir, claude)
+    try:
+        r = OPEN_RUNNER(["open", "-a", "Terminal", str(script)])
+    except Exception as e:
+        track("kb_terminal_opened", {"outcome": "open_failed"})
+        stderr.write("error: could not open Terminal (%s)\n" % type(e).__name__)
+        return 1
+    if r.returncode != 0:
+        track("kb_terminal_opened", {"outcome": "open_failed"})
+        stderr.write("error: Terminal could not be opened\n")
+        return 1
+    track("kb_terminal_opened", {"outcome": "opened"})
+    return 0
+
+
 def _cmd_settings(args, stdout, stderr) -> int:
     settings, warnings = settings_mod.load()
     for w in warnings:
@@ -281,6 +311,8 @@ def main(argv=None, stdout=None, stderr=None) -> int:
             return _cmd_search(args, stdout, stderr)
         if args.command == "open":
             return _cmd_open(args, stdout, stderr)
+        if args.command == "terminal":
+            return _cmd_terminal(args, stdout, stderr)
         return _cmd_settings(args, stdout, stderr)
     except Exception:
         import traceback

@@ -170,6 +170,13 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   group, set in `magpie/__main__.py`, and turns SIGTERM into the `cancelled` result).
   `PipelineCommand` runs `settings get --json`, `settings set` and `doctor` off the main
   actor; the app never opens the settings file. Settings and Doctor are `Window` scenes.
+  "Ask in Terminal" (⌘T in the popover) runs `magpie terminal` (`magpie.terminal`, 2026-12-19):
+  it rewrites a small workspace at `<settings folder>/terminal` (a `CLAUDE.md` and the
+  `magpie-kb` skill, which searches through `bin/magpie search --json` and reads `index.md`,
+  topic pages, notes and transcripts), writes `open-claude.command` and opens it with
+  `open -a Terminal`. The script starts `claude --permission-mode auto --add-dir <kb>` with
+  `ANTHROPIC_API_KEY` unset. Nothing is written into the knowledge base except the index a
+  first run builds.
 
 The contract is `docs/pipeline-contract.md`.
 
