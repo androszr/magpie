@@ -78,6 +78,10 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   fallback), then `magpie.understand` (mission + `prompts/understand.md`, Claude
   with no tools and an empty cwd, JSON validated and repaired in code, one
   retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
+  Links are scrubbed by `magpie.links.scrub_url` (secret query parameters, userinfo, credential
+  fragment parameters, tracking tags) before anything is persisted: the page is fetched through the
+  original link, the note's `source` and `Link:` details carry the tidied one, `kb.render_note`
+  scrubs again as a backstop and `kb_db.source_key` scrubs before comparing.
 - `magpie.youtube` (2026-12-19, plan
   `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
   one video through yt-dlp in Dark Army's scouting reader's order (2026-12-19): signed
