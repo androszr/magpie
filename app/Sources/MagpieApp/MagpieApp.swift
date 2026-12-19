@@ -20,6 +20,10 @@ enum AppContext {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { RebuildController.shared.installRightClickMenu() }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { AppContext.store.shutdown() }
     }

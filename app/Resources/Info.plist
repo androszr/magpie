@@ -26,5 +26,7 @@
 	<string>Magpie never records audio itself; macOS may ask when you dictate into the paste box.</string>
 	<key>MagpiePipelinePath</key>
 	<string></string>
+	<key>MagpieRepoPath</key>
+	<string></string>
 </dict>
 </plist>

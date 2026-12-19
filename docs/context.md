@@ -156,7 +156,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   because it must run `python3`, `claude`, `yt-dlp` and `ffmpeg`, read the
   browser's cookies through yt-dlp and write `~/Magpie/Knowledge`; it is
   ad-hoc signed and never distributed. `scripts/build-app.sh` builds
-  `build/Magpie.app` (`LSUIElement`, no Dock icon).
+  `build/Magpie.app` (`LSUIElement`, no Dock icon). `--install` also puts it in `/Applications` through
+  `scripts/install-app.sh`. Right-clicking the menu-bar icon opens a menu with
+  "Rebuild & Restart" (`RebuildController`, plan `RebuildPlan` in `MagpieCore`): it runs
+  `build-app.sh` from the bundle's `MagpieRepoPath` (log `~/Library/Logs/Magpie/rebuild.log`),
+  and on success starts `install-app.sh --wait-pid` and quits; the helper swaps the bundle in
+  and reopens it. A failed build leaves the running copy and shows an alert.
   Step 10 (`menubar-progress`): `JobQueue` (pure scheduler: `max_parallel` from the
   pipeline's settings, oldest waiting job starts first, effects `start/terminate/notify/openNote`)
   is driven by `JobsStore`, which also owns the `Notifier` (the real one,
