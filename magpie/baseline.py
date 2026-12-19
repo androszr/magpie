@@ -290,9 +290,11 @@ def _existing_note(kb_dir, source: str) -> Optional[Tuple[str, str]]:
 def run_baseline(path, kb_dir, force: bool, emit, *, settings=None, runner=None, claude=None,
                  locate=None, today: Optional[date] = None, now: Optional[datetime] = None) -> Result:
     started = time.time()
-    state = {"outcome": "failed", "claims": 0, "dropped": 0, "empty": 0, "frames": 0, "retried": False}
+    state = {"outcome": "failed", "claims": 0, "dropped": 0, "empty": 0, "frames": 0, "retried": False,
+             "tracked": False}
 
     def finish(result: Result) -> Result:
+        state["tracked"] = True
         track("baseline_generated", {
             "outcome": state["outcome"], "forced": bool(force), "claims": state["claims"],
             "claims_dropped": state["dropped"], "empty_sections": state["empty"],
@@ -304,6 +306,19 @@ def run_baseline(path, kb_dir, force: bool, emit, *, settings=None, runner=None,
         state["outcome"] = outcome
         return finish(Result("failed", kind=KIND, error=reason, warnings=list(warnings or [])))
 
+    try:
+        return _run(path, kb_dir, force, emit, state, fail, finish, settings=settings,
+                    runner=runner, claude=claude, locate=locate, today=today, now=now)
+    except Exception:
+        # The caller turns this into an "internal" result; the run is still counted.
+        if not state["tracked"]:
+            state["outcome"] = "failed"
+            finish(Result("failed", kind=KIND, error="internal"))
+        raise
+
+
+def _run(path, kb_dir, force, emit, state, fail, finish, *, settings, runner, claude, locate,
+         today, now) -> Result:
     video = os.path.abspath(os.path.expanduser(str(path)))
     source = "file://" + video
     target = Path(kb_dir) / "baseline.md"
@@ -361,8 +376,10 @@ def run_baseline(path, kb_dir, force: bool, emit, *, settings=None, runner=None,
     try:
         written = write_baseline(kb_dir, text, force, now)
     except FileExistsError:
+        _rebuild(kb_dir)  # the film note may be new: list it even though the page was not written
         return fail("baseline_exists", "refused_exists", warnings)
     except OSError:
+        _rebuild(kb_dir)
         return fail("kb_write_failed", warnings=warnings)
     claims = sum(len(v) for v in baseline["sections"].values())
     state.update(outcome="written", claims=claims, dropped=baseline["dropped"],

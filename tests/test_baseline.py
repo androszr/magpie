@@ -247,6 +247,20 @@ class RunTests(Base):
         self.assertEqual((code, lines[-1]["error"]), (1, "claude_failed"))
         self.assertFalse(Path(self.kb, "baseline.md").exists())
 
+    def test_page_write_failure_still_lists_the_new_film_note(self):
+        with mock.patch.object(baseline, "write_baseline", side_effect=OSError("disk full")):
+            code, lines, *_ = self.go(UNDERSTANDING, VALID)
+        self.assertEqual((code, lines[-1]["error"]), (1, "kb_write_failed"))
+        note = [n for n in os.listdir(os.path.join(self.kb, "notes")) if n.endswith(".md")][0]
+        self.assertIn(note, Path(self.kb, "index.md").read_text(encoding="utf-8"))
+
+    def test_unexpected_crash_is_still_counted(self):
+        with mock.patch.object(baseline, "render_baseline", side_effect=KeyError("x")):
+            code, lines, *_ = self.go(UNDERSTANDING, VALID)
+        self.assertEqual((code, lines[-1]["error"]), (1, "internal"))
+        ev = [e for e in self.tracked() if e["event"] == "baseline_generated"]
+        self.assertEqual([e["outcome"] for e in ev], ["failed"])
+
 
 class WriteTests(Base):
     def test_page_mode_is_0644(self):
