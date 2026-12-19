@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -13,6 +14,7 @@ from unittest import mock
 from magpie import cli, ingest, kb, kb_index, tools, transcribe as tr, video
 from magpie.claude import ClaudeError
 from tests.fakes import FakeClaude, completed
+from tests.test_mdsafe import P, assert_inert
 
 FIX = Path(__file__).parent / "fixtures" / "video"
 FAKE_TOOLS = Path(__file__).parent / "fakes" / "fake_video_tools.py"
@@ -504,6 +506,23 @@ class CliTests(Base):
     def test_youtube_link_without_a_video_id_is_refused(self):
         code, out, _ = self.run_cli("ingest", "https://youtu.be/abc", "--kb", self.kb, "--json")
         self.assertEqual(json.loads(out.splitlines()[-1])["error"], "not_a_youtube_video")
+
+class PlantedMarkupTests(Base):
+    def test_note_and_transcript_show_planted_markup_as_text(self):
+        srt = "1\n00:00:01,000 --> 00:00:04,500\n%s\n" % P
+        obj = json.loads(UNDERSTANDING)
+        obj["summary"] = P
+        obj["visual_notes"] = [{"frame": "f_0002.jpg", "observation": P}]
+        res, *_ = self.run_video(tools_=FakeTools(srt=srt), claude=FakeClaude(json.dumps(obj)))
+        self.assertEqual(res.status, "ok")
+        text = self.note_text(res)
+        stem = Path(res.note_path).stem
+        side = Path(res.note_path).with_name(stem + ".transcript.md").read_text(encoding="utf-8")
+        assert_inert(self, text)
+        assert_inert(self, side)
+        self.assertRegex(side, r"(?m)^\[00:01\] see !\\\[x\\\]")
+        self.assertIn("[full transcript](%s.transcript.md)" % stem, text)
+        self.assertRegex(text, r"(?m)^  !\[\d\d:\d\d\]\(%s-frames/" % re.escape(stem))
 
 
 if __name__ == "__main__":

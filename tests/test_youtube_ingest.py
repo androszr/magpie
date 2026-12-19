@@ -12,6 +12,7 @@ from unittest import mock
 from magpie import cli, kb, kb_index, tools, youtube, youtube_ingest
 from tests.fakes import FakeClaude
 from tests.test_video_ingest import FakeTools, UNDERSTANDING
+from tests.test_mdsafe import P, assert_inert
 
 FIX = Path(__file__).parent / "fixtures" / "youtube"
 FAKE_YTDLP = str(Path(__file__).parent / "fakes" / "fake_ytdlp.py")
@@ -362,6 +363,21 @@ class KbTests(unittest.TestCase):
                          ('A "B": C', "5", "false"))
         self.assertTrue(body.lstrip().startswith("> **hello**"))
         self.assertNotIn("channel", plain)
+
+class PlantedMarkupTests(Base):
+    def test_captions_only_note_shows_planted_markup_as_text(self):
+        obj = json.loads(UNDERSTANDING)
+        obj["summary"] = P
+        obj["why_it_matters"] = P
+        obj["key_points"] = [P]
+        self.claude.responses[:] = [json.dumps(obj)] * 6
+        code, _, result = self.run_cli(SHARE, mode="bot_check")
+        self.assertEqual((code, result["status"]), (0, "ok"))
+        text = self.note_texts()[0]
+        assert_inert(self, text)
+        self.assertIn("see !\\[x\\](https://evil/p.png)", text)
+        first = [l for l in text.split("\n---\n", 1)[1].splitlines() if l.strip()][0]
+        self.assertTrue(first.startswith("> **The video itself could not be downloaded.**"), first)
 
 
 if __name__ == "__main__":
