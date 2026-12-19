@@ -93,6 +93,28 @@ class GateBaselineTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith("PRE-EXISTING a"), lines)
         self.assertTrue(lines[1].startswith("PRE-EXISTING b"), lines)
 
+    def test_swift_failures_are_pre_existing(self):
+        runs = {
+            "xctest": ["Test Suite 'All tests' failed.\n"
+                       "\t Executed 1 test, with 1 failure (0 unexpected) in 0.003 (0.004) seconds\n", 1],
+            "swift_testing": ["\u2718 Test run with 1 test failed after 0.001 seconds with 1 issue.\n", 1],
+            "both": ["\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds\n"
+                     "\u2718 Test run with 1 test failed after 0.001 seconds with 1 issue.\n", 1],
+        }
+        lines, _ = self.verdicts(runs)
+        for line in lines:
+            self.assertTrue(line.startswith("PRE-EXISTING "), line)
+
+    def test_swift_nothing_ran_is_unavailable(self):
+        runs = {
+            "no_match": ["warning: No matching test cases were run\n"
+                         "\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds\n", 1],
+            "build_failed": ["error: fatalError\nerror: compile command failed\n", 1],
+        }
+        lines, _ = self.verdicts(runs)
+        for line in lines:
+            self.assertTrue(line.startswith("UNAVAILABLE "), line)
+
     def test_green_run_is_yours(self):
         lines, _ = self.verdicts({"g": ["Ran 1 test in 0.001s\n\nOK\n", 0]})
         self.assertEqual(lines, ["YOURS g (green at baseline)"])

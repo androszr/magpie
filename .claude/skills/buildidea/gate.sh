@@ -464,7 +464,8 @@ baseline_prepare() {
 
 # baseline_verdict <exit code>: one id's replay output on stdin -> GREEN, RED
 # or NOT-RUN. "Ran" is the runner's own closing tally (unittest `Ran N tests`,
-# a pytest `N failed in 0.1s`) with N >= 1 and no loader/collection failure —
+# a pytest `N failed in 0.1s`, XCTest `Executed N tests, with`, Swift Testing
+# `Test run with N tests`) with N >= 1 and no loader/collection failure —
 # a test that is missing or cannot load is reported by unittest as `Ran 1 test`
 # too, and is NOT-RUN. Error words (a missing-file message) never decide it: a test
 # that ran and failed with one is RED.
@@ -477,14 +478,19 @@ if not out.strip():
     print("NOT-RUN"); sys.exit()
 if re.search(r"unittest\.loader\._FailedTest|Failed to import test module|ERROR collecting|errors? during collection", out):
     print("NOT-RUN"); sys.exit()
-count = None
-for m in re.finditer(r"^Ran (\d+) tests? in ", out, re.M):
-    count = int(m.group(1))
+tallies = []
+# unittest
+tallies += [int(n) for n in re.findall(r"^Ran (\d+) tests? in ", out, re.M)]
+# pytest closing line
 for line in out.splitlines():
     if re.search(r"\bin [0-9.]+s\b", line):
         n = sum(int(x) for x in re.findall(r"(\d+) (?:passed|failed|errors?)", line))
         if n or re.search(r"no tests ran", line, re.I):
-            count = n
+            tallies.append(n)
+# XCTest (`swift test`) and Swift Testing; one `swift test` can print both
+tallies += [int(n) for n in re.findall(r"\bExecuted (\d+) tests?, with ", out)]
+tallies += [int(n) for n in re.findall(r"\bTest run with (\d+) tests?\b", out)]
+count = max(tallies) if tallies else None
 if count is None:
     print("GREEN" if code == 0 else "NOT-RUN")
 elif count == 0:
