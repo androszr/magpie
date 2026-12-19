@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunsplit
 
 from magpie.tools import TimeoutExpired, default_runner
 
@@ -99,6 +99,26 @@ def check_url(url: str, allow_private: bool = False,
         raise FetchError("fetch_failed")
     if not all(_is_public(a) for a in addrs):
         raise FetchError("blocked_address")
+
+
+_UNSAFE_CHAR = re.compile(r"[^\x21-\x7e]")
+
+
+def wire_url(url: str) -> str:
+    """Percent-encode spaces and non-ASCII outside the host, as a browser does.
+
+    http.client refuses both in a request line, so a pasted link such as
+    .../wiki/Straße would otherwise fail as a bad link.
+    """
+    if not _UNSAFE_CHAR.search(url):
+        return url
+    parts = urlsplit(url)
+
+    def enc(s: str) -> str:
+        return _UNSAFE_CHAR.sub(lambda m: quote(m.group(0), safe=""), s)
+
+    return urlunsplit((parts.scheme, parts.netloc, enc(parts.path), enc(parts.query),
+                       enc(parts.fragment)))
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -231,6 +251,7 @@ def fetch_page(url: str, *, timeout: float = 20, max_bytes: int = 5_000_000,
     use_curl = False
     current = url
     for _hop in range(max_redirects + 1):
+        current = wire_url(current)
         check_url(current, allow_private, resolver)
         try:
             if use_curl:

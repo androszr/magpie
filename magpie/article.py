@@ -82,8 +82,9 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
     emitter.progress("filing", "writing the note")
     final = urldefrag(page.url_final)[0]
     details = ["Link: %s" % final]
-    if urldefrag(source)[0] != final:
-        details.append("Requested link: %s" % urldefrag(source)[0])
+    requested = urldefrag(fetch_mod.wire_url(source))[0]
+    if requested != final:
+        details.append("Requested link: %s" % requested)
     if got.site:
         details.append("Site: %s" % got.site)
     if got.author:

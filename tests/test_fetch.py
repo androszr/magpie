@@ -72,6 +72,32 @@ class UrlGuardTests(unittest.TestCase):
         self.assertEqual(c.exception.reason, "fetch_failed")
 
 
+class WireUrlTests(unittest.TestCase):
+    def test_non_ascii_path_and_space_are_percent_encoded(self):
+        opener = Opener(html_raw())
+        page = fetch_page("https://de.wikipedia.org/wiki/Straße?q=a b", opener=opener,
+                          resolver=PUBLIC)
+        self.assertEqual(opener.calls, ["https://de.wikipedia.org/wiki/Stra%C3%9Fe?q=a%20b"])
+        self.assertEqual(page.url_final, opener.calls[0])
+
+    def test_non_ascii_redirect_target_is_encoded(self):
+        opener = Opener(html_raw(status=301, location="/caf\u00e9"), html_raw())
+        fetch_page("https://example.com/", opener=opener, resolver=PUBLIC)
+        self.assertEqual(opener.calls[1], "https://example.com/caf%C3%A9")
+
+    def test_plain_url_untouched_and_host_kept(self):
+        self.assertEqual(fetch.wire_url("https://example.com/a%20b?x=1#f"),
+                         "https://example.com/a%20b?x=1#f")
+        self.assertEqual(fetch.wire_url("https://m\u00fcnchen.de/\u00e4"),
+                         "https://m\u00fcnchen.de/%C3%A4")
+
+    def test_encoded_path_is_accepted_by_http_client(self):
+        import http.client
+        conn = http.client.HTTPConnection("example.invalid")
+        conn.putrequest("GET", fetch.wire_url("http://example.invalid/wiki/Straße").split(
+            "example.invalid", 1)[1])
+
+
 class RedirectTests(unittest.TestCase):
     def test_follows_redirect_and_reports_final_url(self):
         p = get("https://a.example/x", html_raw(status=301, location="/y", body=b""), html_raw())
