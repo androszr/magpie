@@ -197,6 +197,16 @@ def run_checks(runner: Callable[..., Any], locate: Callable[[str], Optional[str]
         checks.append(Check("browser", False, "warn", None, None,
                             "%s is not installed" % browser,
                             "magpie settings set browser chrome|firefox|safari"))
+
+    import sqlite3
+    from magpie import kb_db
+    if kb_db.has_fts5():
+        checks.append(Check("sqlite-fts5", False, "found", None, sqlite3.sqlite_version,
+                            "search index can work on this Mac", ""))
+    else:
+        checks.append(Check("sqlite-fts5", False, "warn", None, sqlite3.sqlite_version,
+                            "this SQLite has no FTS5; search uses the plain word search",
+                            "use the system python3 (/usr/bin/python3)"))
     return checks
 
 

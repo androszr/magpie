@@ -347,6 +347,53 @@ with results, 1 with none (`No notes match.` on stderr), 2 with no terms.
 `magpie open [--kb DIR]` rebuilds the pages if `index.md` is missing, then runs
 `open <kb_dir>` (Finder). Exit 1 if `open` fails.
 
+## Search index, filters and related notes (step 12)
+
+A derived SQLite FTS5 index (stdlib `sqlite3`) is kept **outside** the knowledge
+base: `~/Library/Application Support/Magpie/index/<first 16 hex of sha1 of the
+resolved knowledge-base path>.sqlite`; `MAGPIE_INDEX_DIR` overrides the folder
+(tests always set it). It is disposable: before every query Magpie compares
+each file's size and time with what it stored and re-reads only the changed
+ones; a missing, damaged, busy or unsupported index (no FTS5, or
+`MAGPIE_FORCE_SCAN=1`) means the plain scan answers, and the reply says which
+one in `"backend": "fts" | "scan"`. Text and queries go through one folding rule
+(`magpie.textfold`: accents dropped, `ł` to `l`, case folded). Ranking is two
+passes: strict (every term, English endings through the porter stemmer), then
+loose (word minus its last two letters as a prefix, for Polish endings); strict
+first, each ordered by bm25 with title 8, names 6, summary 4, body 1.
+
+`magpie search <terms...> [--topic T] [--kind K] [--vendor V] [--model M] [--tool X]
+[--tag G] [--baseline new|confirms|extends|contradicts|unrelated] [--since YYYY-MM-DD]
+[--limit N] [--kb DIR] [--json]`. `--json`: `{"terms", "backend", "results":
+[{"title", "path", "hits", "line", "score", "ingested", "kind", "topics"}]}`
+(`score` is `null` under `scan`). Exit 0 with results, 1 none, 2 usage
+(including a malformed `--since`).
+
+`magpie related NOTE [--limit N] [--kb DIR] [--json]` (NOTE is a path or a
+file name under `notes/`): up to 8 notes sharing a vendor, model, tool or tag,
+rare facts counting more; the same source link is `duplicate: true` and first.
+`--json`: `{"note", "results": [{"title", "path", "score", "shared",
+"duplicate"}]}`. Exit 0 with results, 1 none or index unavailable
+(`{"error": "index_unavailable"}`), 2 usage or unknown note.
+
+`magpie list [filters as search] [--limit N] [--offset N] [--kb DIR] [--json]`:
+newest first; `{"backend", "total", "results": [{"title", "path", "ingested",
+"kind", "summary", "topics", "vendors", "models", "tools", "tags",
+"baseline"}]}`. `magpie facets [--kb DIR] [--json]`: `{"backend", "notes",
+"topics": [{"slug", "name", "count"}], "kinds": [{"value", "count"}],
+"vendors" | "models" | "tools" | "tags": [{"name", "count"}], "baseline":
+[{"value", "count"}], "months": [{"month", "count"}]}`. Both work under `scan`.
+`magpie reindex [--full]`: `--full` rebuilds the index from nothing; the JSON
+gains `"index": {"backend", "notes", "chunks"}`.
+
+`reindex` and every filing also write `entities/<kind>-<slug>.md` for each
+vendor, model or tool named in two or more notes (never deleted), `entities.md`
+listing them all (linked from `index.md`), and a `magpie:related` block in each
+note after its topics block. Same marker rules as step 04. When the index
+cannot be used these are left untouched and the result carries the warning
+`search_index_not_updated`. `magpie doctor` gains the recommended check
+`sqlite-fts5` (warn only, exit stays 0).
+
 ## Claude invocation
 
 Only the Mac's own `claude` CLI, never an API key or an SDK:

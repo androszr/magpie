@@ -133,7 +133,7 @@ class DoctorTests(unittest.TestCase):
         text = doctor.render_json(checks)
         self.assertEqual(len(text.splitlines()), 1)
         d = json.loads(text)
-        self.assertEqual((d["event"], d["ok"], len(d["tools"])), ("doctor", True, 11))
+        self.assertEqual((d["event"], d["ok"], len(d["tools"])), ("doctor", True, 12))
 
     def test_json_ok_false_when_required_missing(self):
         rig = Rig()

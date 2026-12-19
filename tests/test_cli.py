@@ -188,7 +188,7 @@ class DoctorTests(CliBase):
         self.assertEqual(len(out.splitlines()), 1)
         d = json.loads(out)
         self.assertIn("tools", d)
-        self.assertEqual(len(d["tools"]), 11)
+        self.assertEqual(len(d["tools"]), 12)
 
 
 class ClassifyTests(unittest.TestCase):
