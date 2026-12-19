@@ -287,3 +287,11 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(p.stat().st_mode & 0o777, 0o644)
         self.assertIn("## Source details", p.read_text())
         self.assertEqual([x.name for x in p.parent.iterdir()], [p.name])
+
+    def test_folder_without_hard_links_still_files_notes(self):
+        with mock.patch.object(kb.os, "link", side_effect=PermissionError("no links")):
+            a = file_note(self.dir, "Same", date(2026, 5, 1), ["automation"])
+            b = file_note(self.dir, "Same", date(2026, 5, 1), ["automation"])
+        self.assertEqual((a.name, b.name), ("2026-05-01-same.md", "2026-05-01-same-2.md"))
+        self.assertIn("## Source details", b.read_text())
+        self.assertEqual(sorted(x.name for x in a.parent.iterdir()), sorted([a.name, b.name]))

@@ -89,7 +89,9 @@ class _FilingEmitter:
         self.rebuilt = True
         try:
             kb_index.rebuild_tracked(self._kb_dir, "ingest")
-        except (OSError, ValueError, kb_index.KbLockTimeout):
+        except Exception:
+            # The note is already filed: whatever goes wrong here costs the
+            # pages, never the note (the result stays "ok" with a warning).
             self.failed = True
 
     def progress(self, stage, message=""):

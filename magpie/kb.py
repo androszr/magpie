@@ -121,9 +121,26 @@ def write_note(kb_dir, note: Note) -> Path:
                 return target
             except FileExistsError:
                 continue
+            except OSError:
+                # A folder whose file system has no hard links (exFAT, some
+                # network shares): fall back to an exclusive create.
+                return _write_exclusive(notes, base, n, text)
     finally:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+    raise FileExistsError("no free note name for %s" % base)
+
+
+def _write_exclusive(notes: Path, base: str, first: int, text: str) -> Path:
+    for n in range(first, 100):
+        name = "%s.md" % base if n == 1 else "%s-%d.md" % (base, n)
+        target = notes / name
+        try:
+            with open(str(target), "x", encoding="utf-8") as fh:
+                fh.write(text)
+            return target
+        except FileExistsError:
+            continue
     raise FileExistsError("no free note name for %s" % base)

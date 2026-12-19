@@ -169,6 +169,13 @@ class FilingHookTests(KbCliBase):
         self.assertEqual(last["status"], "ok")
         self.assertIn("index_not_updated", last["warnings"])
 
+    def test_unexpected_rebuild_error_still_keeps_the_note_ok(self):
+        with mock.patch.object(kb_index, "rebuild", side_effect=TypeError("bug")):
+            code, out, _ = run("ingest", "https://example.com/p", "--json", "--kb", self.kb)
+        last = json.loads(out.splitlines()[-1])
+        self.assertEqual((code, last["status"]), (0, "ok"))
+        self.assertIn("index_not_updated", last["warnings"])
+
 
 if __name__ == "__main__":
     unittest.main()
