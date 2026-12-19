@@ -157,6 +157,14 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   browser's cookies through yt-dlp and write `~/Magpie/Knowledge`; it is
   ad-hoc signed and never distributed. `scripts/build-app.sh` builds
   `build/Magpie.app` (`LSUIElement`, no Dock icon).
+  Step 10 (`menubar-progress`): `JobQueue` (pure scheduler: `max_parallel` from the
+  pipeline's settings, oldest waiting job starts first, effects `start/terminate/notify/openNote`)
+  is driven by `JobsStore`, which also owns the `Notifier` (the real one,
+  `UserNotificationNotifier`, only when the app has a bundle id) and the note opener. Cancel
+  and quit call `ProcessTree` (`kill(-pid)`; `magpie ingest --json` leads its own process
+  group, set in `magpie/__main__.py`, and turns SIGTERM into the `cancelled` result).
+  `PipelineCommand` runs `settings get --json`, `settings set` and `doctor` off the main
+  actor; the app never opens the settings file. Settings and Doctor are `Window` scenes.
 
 The contract is `docs/pipeline-contract.md`.
 

@@ -7,8 +7,15 @@ public enum PipelineError: Error, Equatable {
 
 public final class PipelineHandle {
     private let action: () -> Void
-    public init(_ action: @escaping () -> Void) { self.action = action }
+    private let quitAction: (() -> Void)?
+    /// `action` stops the run without blocking; `quitAction` (default: the same) is the blocking
+    /// form used when the app quits.
+    public init(_ action: @escaping () -> Void, quit quitAction: (() -> Void)? = nil) {
+        self.action = action
+        self.quitAction = quitAction
+    }
     public func terminate() { action() }
+    public func terminateForQuit() { (quitAction ?? action)() }
 }
 
 public protocol PipelineLaunching {
@@ -116,6 +123,10 @@ public final class ProcessPipelineRunner: PipelineLaunching {
             err.fileHandleForReading.readabilityHandler = nil
             throw PipelineError.launchFailed(String(describing: error))
         }
-        return PipelineHandle { if process.isRunning { process.terminate() } }
+        let pid = process.processIdentifier
+        return PipelineHandle(
+            { if process.isRunning { ProcessTree.terminateTree(pid: pid) } },
+            quit: { if process.isRunning { ProcessTree.terminateTreeAndWait(pid: pid) } }
+        )
     }
 }

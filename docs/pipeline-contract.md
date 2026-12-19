@@ -48,6 +48,11 @@ otherwise one of the error reasons below. `kind` is `article`, `video` or
 
 ## Error reasons
 
+`cancelled` (step 10): `magpie ingest` received SIGTERM. Under `--json` the result line is
+`status: "failed"`, `error: "cancelled"`, exit 1, no note written, the work folder removed.
+With `--json` the process leads its own process group so the app can signal the whole run.
+Readers that do not know the reason treat it as a generic failure.
+
 `not_implemented` (no ingester registered for the kind yet),
 `unsupported_input`, `not_found`, `bad_url` (not a plain http(s) link, or a
 link carrying a user name or password), `blocked_address` (the host resolves to
@@ -252,10 +257,17 @@ survive a save.
 | `kb_dir` | `~/Magpie/Knowledge` | non-empty string |
 | `browser` | `chrome` | `firefox`, `chrome`, `safari` |
 | `max_parallel` | `2` | integer 1 to 4 |
+| `open_when_done` | `false` | `true` or `false`; absent reads as `false` (step 10) |
 | `transcribe_model` | `parakeet-pro:nvidia_parakeet-v3_494MB` | non-empty, never a cloud engine (`openai:`, `deepgram:`, `elevenlabs:`, `cloud`) |
 | `ytdlp_last_update` | `null` | `YYYY-MM-DD` or `null` |
 
-`settings` prints the effective settings plus `"path"` as one JSON object.
+`settings` (or `settings get --json`) prints the effective settings plus `"path"` as one
+JSON object, exit 0. `settings get KEY` prints one value. `settings set KEY VALUE` saves
+atomically, keeps every unknown key, prints the new value and exits 0; an unknown key or an
+invalid value (a browser outside the three, `max_parallel` outside 1 to 4, `open_when_done`
+other than `true`/`false`, a relative `kb_dir`) writes one `error:` line to stderr and exits 2,
+leaving the file unchanged. A file that is not valid JSON is moved aside to `.bak` before a
+`set` writes. The menu-bar app never opens the file; it only runs these commands.
 
 ## Knowledge base layout
 

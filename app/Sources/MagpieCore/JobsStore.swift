@@ -16,17 +16,20 @@ private func onMain(_ work: @escaping @MainActor () -> Void) {
 @MainActor
 public final class JobsStore: ObservableObject {
     @Published public var jobs: [Job]
+    /// The row to flash when the same link is pasted twice.
+    @Published public private(set) var highlightedJobID: UUID?
+    @Published public private(set) var settings = MagpieSettings()
     @Published public var draft: String = ""
     @Published public private(set) var prefilled = false
 
     private let launcher: PipelineLaunching
     private let history: JobHistory
     private let opener: NoteOpening
+    private let notifier: Notifier
     private let fileExists: (String) -> Bool
     private let now: () -> Date
-    private var activeJobID: UUID?
-    private var handle: PipelineHandle?
-    private var startedAt: [UUID: Date] = [:]
+    private var queue: JobQueue
+    private var handles: [UUID: PipelineHandle] = [:]
     private var prefilledJobs: Set<UUID> = []
     private var shuttingDown = false
     private var panelIsShown = false
@@ -35,16 +38,35 @@ public final class JobsStore: ObservableObject {
         launcher: PipelineLaunching,
         history: JobHistory,
         opener: NoteOpening,
+        notifier: Notifier = SilentNotifier(),
+        maxParallel: Int = 1,
         fileExists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
         now: @escaping () -> Date = Date.init
     ) {
         self.launcher = launcher
         self.history = history
         self.opener = opener
+        self.notifier = notifier
         self.fileExists = fileExists
         self.now = now
-        self.jobs = history.load()
+        let loaded = history.load()
+        self.jobs = loaded
+        self.queue = JobQueue(jobs: loaded, maxParallel: maxParallel)
     }
+
+    // MARK: settings
+
+    /// New settings from the pipeline's settings command: a new `max_parallel` applies to the
+    /// next scheduling decision, which is now.
+    public func applySettings(_ new: MagpieSettings) {
+        settings = new
+        queue.openWhenDone = new.openWhenDone
+        run(queue.setMaxParallel(new.maxParallel, now: now()))
+        sync()
+    }
+
+    public var runningCount: Int { jobs.filter { $0.state == .running }.count }
+    public var queuedCount: Int { jobs.filter { $0.state == .queued }.count }
 
     public var canIngest: Bool {
         InputClassifier.classify(draft, fileExists: fileExists) != nil
@@ -90,19 +112,38 @@ public final class JobsStore: ObservableObject {
     public func ingest() {
         guard let kind = InputClassifier.classify(draft, fileExists: fileExists) else { return }
         let input = InputClassifier.normalize(draft)
-        let job = Job(input: input, inputKind: kind, createdAt: now())
-        let ahead = jobs.filter { $0.state == .queued || $0.state == .running }.count
-        jobs.insert(job, at: 0)
+        let depth = queue.activeCount + 1
+        let outcome = queue.enqueue(input: input, kind: kind, now: now())
         draft = ""
-        if prefilled { prefilledJobs.insert(job.id) }
-        Analytics.track("menubar_ingest_started", [
-            "input_kind": .string(kind.rawValue),
-            "prefilled": .bool(prefilled),
-            "queued_behind": .int(ahead),
+        let guess = kind == .file ? "file" : (Self.looksLikeVideo(input) ? "video" : "article")
+        Analytics.track("job_queued", [
+            "kind_guess": .string(guess),
+            "queue_depth": .int(outcome.duplicate ? queue.activeCount : depth),
+            "duplicate": .bool(outcome.duplicate),
         ])
+        if outcome.duplicate {
+            highlightedJobID = outcome.duplicateOf
+            prefilled = false
+            return
+        }
+        highlightedJobID = nil
+        if let job = outcome.job, prefilled { prefilledJobs.insert(job.id) }
         prefilled = false
+        run(outcome.effects)
+        sync()
         history.save(jobs)
-        startNextIfIdle()
+    }
+
+    private static func looksLikeVideo(_ input: String) -> Bool {
+        guard let host = URL(string: input)?.host?.lowercased() else { return false }
+        return host.contains("youtube.com") || host == "youtu.be" || host.contains("youtube-nocookie.com")
+    }
+
+    /// Cancel one job: a waiting one leaves the line, a running one is stopped with its helpers.
+    public func cancel(_ job: Job) {
+        run(queue.cancel(id: job.id, now: now()))
+        sync()
+        history.save(jobs)
     }
 
     public func canOpenNote(_ job: Job) -> Bool {
@@ -110,86 +151,128 @@ public final class JobsStore: ObservableObject {
         return false
     }
 
-    public func openNote(_ job: Job) {
+    public func openNote(_ job: Job, trigger: String = "row_click") {
         guard case .succeeded(let path?, _, _) = job.state, fileExists(path) else { return }
         opener.open(path: path)
-        Analytics.track("menubar_note_opened", ["kind": .string(job.analyticsKind)])
+        Analytics.track("note_opened", ["trigger": .string(trigger)])
     }
 
+    /// "Open knowledge base": shows the folder in Finder when it exists. False means there is none yet.
+    @discardableResult
+    public func openKnowledgeBase() -> Bool {
+        let path = settings.kbURL.path
+        let existed = fileExists(path)
+        Analytics.track("kb_folder_opened", ["existed": .bool(existed)])
+        if existed { opener.open(path: path) }
+        return existed
+    }
+
+    /// Quit: stop every running job and the helpers it started.
     public func shutdown() {
         shuttingDown = true
-        handle?.terminate()
+        for handle in handles.values { handle.terminateForQuit() }
+        handles.removeAll()
         history.save(jobs)
     }
 
     // MARK: running
 
-    private func startNextIfIdle() {
-        guard activeJobID == nil, !shuttingDown,
-              let index = jobs.lastIndex(where: { $0.state == .queued }) else { return }
-        let id = jobs[index].id
-        let input = jobs[index].input
-        jobs[index].state = .running
-        activeJobID = id
-        startedAt[id] = now()
+    private func sync() {
+        jobs = queue.jobs
+    }
+
+    private func run(_ effects: [QueueEffect]) {
+        var pending = effects
+        while !pending.isEmpty {
+            let effect = pending.removeFirst()
+            switch effect {
+            case .start(let id):
+                pending += launch(id)
+            case .terminate(let id):
+                handles.removeValue(forKey: id)?.terminate()
+            case .notify(let id):
+                notify(id)
+            case .openNote(let path):
+                if fileExists(path) {
+                    opener.open(path: path)
+                    Analytics.track("note_opened", ["trigger": "auto"])
+                }
+            }
+        }
+    }
+
+    private func launch(_ id: UUID) -> [QueueEffect] {
+        guard !shuttingDown, let job = queue.jobs.first(where: { $0.id == id }) else { return [] }
         do {
-            handle = try launcher.launch(
-                input: input,
+            handles[id] = try launcher.launch(
+                input: job.input,
                 onEvent: { [weak self] event in onMain { self?.handle(event, for: id) } },
                 onExit: { [weak self] code, signal, _ in onMain { self?.exited(code, signal, for: id) } }
             )
+            return []
         } catch {
             let reason: FailureReason = (error as? PipelineError) == .pipelineMissing ? .pipelineMissing : .launchFailed
-            apply(id) { job in
-                var j = job
-                j.state = .failed(reason: reason)
-                j.finishedAt = self.now()
-                return j
-            }
-            activeJobID = nil
-            handle = nil
-            startNextIfIdle()
+            let effects = queue.launchFailed(id: id, reason: reason, now: now())
+            recordFinish(id)
+            return effects
         }
     }
 
     private func handle(_ event: PipelineEvent, for id: UUID) {
-        apply(id) { $0.applying(event, now: self.now()) }
+        let effects = queue.apply(event: event, to: id, now: now())
+        sync()
+        recordFinish(id)
+        run(effects)
+        sync()
     }
 
     private func exited(_ code: Int32, _ signal: Bool, for id: UUID) {
-        apply(id) { $0.finishing(exitCode: code, terminatedBySignal: signal, now: self.now()) }
-        if activeJobID == id {
-            activeJobID = nil
-            handle = nil
-        }
-        startNextIfIdle()
+        handles.removeValue(forKey: id)
+        let effects = queue.processExited(id: id, code: code, signal: signal, now: now())
+        sync()
+        recordFinish(id)
+        run(effects)
+        sync()
     }
 
-    /// Fold a change into one job; on the move to a terminal state, record it and save.
-    private func apply(_ id: UUID, _ change: (Job) -> Job) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
-        let before = jobs[index]
-        let after = change(before)
-        guard after != before else { return }
-        jobs[index] = after
-        guard !before.state.isTerminal, after.state.isTerminal else { return }
-        let started = startedAt[id] ?? after.createdAt
-        let duration = Int(max(0, (after.finishedAt ?? now()).timeIntervalSince(started)) * 1000)
-        switch after.state {
-        case .succeeded(_, _, let warnings):
-            Analytics.track("menubar_ingest_finished", [
-                "kind": .string(after.analyticsKind),
-                "duration_ms": .int(duration),
-                "warnings_count": .int(warnings.count),
-            ])
+    private var finishedRecorded: Set<UUID> = []
+
+    /// On the move to a terminal state: count it once and save the history.
+    private func recordFinish(_ id: UUID) {
+        guard let job = queue.jobs.first(where: { $0.id == id }), job.state.isTerminal,
+              !finishedRecorded.contains(id) else { return }
+        finishedRecorded.insert(id)
+        let started = job.startedAt ?? job.createdAt
+        let end = job.finishedAt ?? now()
+        let duration = Int(max(0, end.timeIntervalSince(started)) * 1000)
+        let waited = Int(max(0, started.timeIntervalSince(job.createdAt)) * 1000)
+        var status = "cancelled"
+        var reason = "none"
+        switch job.state {
+        case .succeeded: status = "ok"
+        case .failed(let r): status = "failed"; reason = r.code
+        default: break
+        }
+        let kind = job.analyticsKind == "other" ? (Self.looksLikeVideo(job.input) || job.inputKind == .file ? "video" : "article") : job.analyticsKind
+        Analytics.track("job_finished", [
+            "status": .string(status),
+            "kind": .string(kind),
+            "duration_ms": .int(duration),
+            "waited_ms": .int(waited),
+            "reason": .string(reason),
+        ])
+        history.save(queue.jobs)
+    }
+
+    private func notify(_ id: UUID) {
+        guard let job = queue.jobs.first(where: { $0.id == id }) else { return }
+        switch job.state {
+        case .succeeded(let path, _, _):
+            notifier.post(title: "Filed: \(job.title ?? "a new note")", body: "Click to open the note.", notePath: path)
         case .failed(let reason):
-            Analytics.track("menubar_ingest_failed", [
-                "reason": .string(reason.code),
-                "duration_ms": .int(duration),
-            ])
+            notifier.post(title: "Couldn't file this link", body: failureText(reason.code), notePath: nil)
         default:
             break
         }
-        history.save(jobs)
     }
 }
