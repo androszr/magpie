@@ -1,0 +1,136 @@
+# Project context — magpie
+
+Ground truth for every agent in `.claude/agents/`. Read this first, before
+exploring the tree. If something here contradicts the code, the code wins —
+say so in your report rather than silently working around it.
+
+Three sections here are read by machinery, not only by people, so keep their
+shape: the **Identity** table (gates), the **Reviewers** table (which domain
+reviewer fires on which paths) and the **Conventions** list (what the
+preflight, the verifier and the reviewers enforce).
+
+This file is project-owned.
+
+## Identity
+
+| Field | Value |
+|---|---|
+| `src_dir` | `magpie/` |
+| Framework | stdlib-only Python 3.9 pipeline (`magpie/`, run as `bin/magpie`) on macOS; a SwiftUI menu-bar app under `app/` arrives in step 09 |
+| Package manager | none: system Python 3.9, stdlib only; free local tools via Homebrew (`scripts/bootstrap.sh`, step 02) |
+| `pipeline_test_gate` | `python3 -m unittest discover -s tests -t .` |
+| `analytics_gate` | `python3 .claude/skills/analytics/analytics_check.py` |
+| Plans | `goals/<goal>/plans/NN-<slug>.md` for goal steps, else `plans/<YYYY-MM-DD>-<slug>.md` |
+| Scout reports | `scout/<YYYY-MM-DD>-<slug>/report.md` |
+| Manual checks | `manual-check/<YYYY-MM-DD>-<slug>/check.md` |
+| Taste canvas | `taste/<slug>/index.html` (committed; `source.*` git-ignored) |
+| Security audits | `security-audit/run-<N>/` (git-ignored) |
+| Reference docs | `docs/pipeline-contract.md`, `goals/2026-12-19-magpie-foundation/charter.md`, `goals/2026-12-19-magpie-foundation/route-brief.md` |
+
+**Every gate must pass before any handoff.** Run them in the order listed —
+the fast ones fail first. Agents read the commands from this table; none of
+them hardcodes one.
+
+## Reviewers
+
+One row per domain reviewer. `/buildidea` Phase 6.8 greps the changed-file list
+against each regex and spawns every reviewer that matches; `/review --deep`
+hands the diff to the first one. The regex is a floor — a reviewer is also
+spawned on judgment when the diff touches its domain through other files.
+
+| Agent | Fires when a changed path matches |
+|---|---|
+| `magpie-app-reviewer` | `^app/|Package\.(swift|resolved)$|\.entitlements$|Info[A-Za-z-]*\.plist$|MenuBarExtra|LaunchAgent` |
+| `magpie-integration-reviewer` | `^bin/|^scripts/|^\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb)\.py$|^docs/(context|pipeline-contract)\.md$|^analytics/` |
+| `magpie-security-reviewer` | `^magpie/(claude|tools|analytics|settings)\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\.entitlements$` |
+
+## Architecture
+
+Entry chain: `bin/magpie` → `magpie/__main__.py` → `magpie.cli.main` →
+`magpie.ingest.run_ingest` (an ingester registry, `register(kind, fn)`; later
+steps plug in the article and video ingesters) → `magpie.progress.Emitter`
+(JSON Lines on stdout in `--json` mode, human lines otherwise).
+
+- `magpie.settings`: tolerant settings file, `MAGPIE_SETTINGS` overrides.
+- `magpie.kb`: the note writer (five fixed topics, exclusive create, never
+  overwrites). The default knowledge base is `~/Magpie/Knowledge`, outside the
+  repo.
+- `magpie.tools`: the only module that imports `subprocess`; `magpie.claude`
+  (the `claude -p` seam) runs through it.
+- `magpie.analytics`: local-only `track()` to a JSON Lines file.
+- `magpie/prompts/mission.md`: the charter's mission and the five topics.
+- `app/` (step 09) runs `bin/magpie ingest ... --json` and parses stdout.
+
+The contract is `docs/pipeline-contract.md`.
+
+Decisions, all 2026-12-19:
+
+- Local-only analytics; nothing is sent anywhere (route brief).
+- Stdlib-only Python plus a separate Swift package for the app (route brief,
+  progress.md).
+- The knowledge base lives outside the repo (route brief).
+- Browser default `chrome` for the YouTube sign-in (progress.md).
+- The Claude child process has `ANTHROPIC_API_KEY` stripped from its
+  environment, so the CLI always uses the Mac's own sign-in (plan
+  `goals/2026-12-19-magpie-foundation/plans/01-foundation.md`).
+- The five iOS build, test and guard gates and the two iOS workflows were
+  removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
+  stay on disk, dormant, and nothing runs them (same plan).
+
+## Conventions
+
+The project's own non-negotiables. Each is enforced by a preflight check, a
+verifier grep or a domain reviewer; a plan that breaks one is a plan that will
+not pass. The planner reads these before writing, the implementer before
+coding.
+
+1. **Stdlib-only Python 3.9 pipeline.** Every module in `magpie/` starts with
+   `from __future__ import annotations`, imports only the standard library and
+   `magpie.*`, and parses with `ast.parse(..., feature_version=(3, 9))`.
+   *(tests/test_hermetic.py, verifier)*
+2. **Tools are faked subprocess seams.** Only `magpie/tools.py` imports
+   `subprocess`; claude, yt-dlp, ffmpeg, mw, the extractor and curl run through
+   it; no test runs a real tool, the network, the real `~/Magpie` folder or the
+   real claude CLI. *(tests/test_hermetic.py, verifier grep)*
+3. **Nothing leaves the Mac.** No module in `magpie/` imports `urllib.request`,
+   `http.client`, `socket`, `ssl` or `smtplib`; network happens only inside the
+   named local tools; nothing is uploaded or posted; MacWhisper cloud engines
+   are never selected; Claude runs only as the Mac's CLI, never with an API key
+   or the SDK. *(test_hermetic, security reviewer)*
+4. **Cookies are never stored.** yt-dlp reads the session with
+   `--cookies-from-browser <browser>` only; never a cookie file, and never a
+   cookie in a file, note, log, analytics event or test fixture. *(security
+   reviewer, verifier grep)*
+5. **Local analytics only.** Every event goes through `magpie/analytics.py`
+   `track()` to a local JSONL file; safe props only; `analytics/events.md`
+   lists every event. *(analytics_gate)*
+6. **Settings and stored shapes decode tolerantly.** Every settings key has a
+   default on read, unknown keys survive a save, a broken file means defaults
+   and never a crash or a rewrite on read; a note in the KB is never
+   overwritten. *(tests/test_settings.py, tests/test_kb.py, integration
+   reviewer)*
+7. **Claude only understands.** Code fetches, downloads, transcribes, cuts
+   frames, writes files and links; Claude returns the understanding as JSON
+   with topics from the fixed list. *(planner, verifier)*
+8. **The film goes in first.** Until step 08 has run, real smoke runs use a
+   `--kb` inside a `build` scratch folder, never `~/Magpie/Knowledge`.
+   *(verifier)*
+9. **Never commit or push** unless asked; a card worktree commits to its own
+   branch. *(everyone)*
+
+## What the tests cannot see
+
+The suite is hermetic. Green proves nothing about these surfaces, which is why
+the domain reviewers and the audit skill exist:
+
+- The real claude CLI's JSON shape and sign-in state.
+- Real tool versions (yt-dlp against YouTube) and YouTube refusing a download.
+- MacWhisper's model list changing.
+- The real knowledge-base folder written by an older build.
+- The menu-bar icon on a real screen.
+
+## Interview branches
+
+`/buildidea` asks at most three questions from `.claude/skills/buildidea/templates/questions.md`.
+Branches that the architecture above already settles should be answered from
+this file rather than asked.
