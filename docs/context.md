@@ -285,7 +285,10 @@ Decisions, all 2026-12-19:
   unchanged on purpose.
 - The five iOS build, test and guard gates and the two iOS workflows were
   removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
-  stay on disk, dormant, and nothing runs them (same plan).
+  stay on disk. The three guards (`check-entitlements`, `check-privacy-strings`,
+  `check-keychain-group`) print one "skipped" line and exit 0 when run bare in a tree with
+  no ios/ folder; the verifier, `/app-audit` and the still-tracked `ios.yml` still run
+  them (same plan).
 
 ## Conventions
 
