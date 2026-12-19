@@ -59,6 +59,23 @@ final class NoteDocumentTests: XCTestCase {
         XCTAssertEqual(NoteDocument.parseInlines("****"), [text("****")])
     }
 
+    func testBackslashEscapesDrawAsPlainText() {
+        // What magpie/mdsafe.py writes for outside text: no link, no backslash on screen.
+        XCTAssertEqual(NoteDocument.parseInlines(#"see \[x\](http://t.example/p.gif) and Array\<String\>"#),
+                       [text("see [x](http://t.example/p.gif) and Array<String>")])
+        XCTAssertEqual(NoteDocument.parseInlines(#"\`\`\`swift and \*not italic\*"#), [text("```swift and *not italic*")])
+        XCTAssertEqual(NoteDocument.parse(#"- **[00:03]** \[Music\] plays"#),
+                       [.bullet(inlines: [.bold("[00:03]"), text(" [Music] plays")])])
+        XCTAssertEqual(NoteDocument.parse(#"# A \<b\> title"#), [.heading(level: 1, inlines: [text("A <b> title")])])
+        // An escaped label inside Magpie's own link keeps the link and drops the backslashes.
+        XCTAssertEqual(NoteDocument.parseInlines(#"[C\[++\]](../topics/c.md)"#),
+                       [.link(label: "C[++]", target: "../topics/c.md")])
+        // A backslash before a letter, and a lone trailing one, stay as written.
+        XCTAssertEqual(NoteDocument.parseInlines(#"C:\path \"#), [text(#"C:\path \"#)])
+        // Inside a code span the text stays as written.
+        XCTAssertEqual(NoteDocument.parseInlines(#"`a\[b`"#), [.code(#"a\[b"#)])
+    }
+
     func testEmptyFile() {
         XCTAssertEqual(NoteDocument.parse(""), [])
         XCTAssertEqual(NoteDocument.parse("---\n---\n"), [])
