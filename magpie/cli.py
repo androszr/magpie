@@ -1,5 +1,5 @@
 """The one command: ingest | doctor | settings | kb | reindex | search | related | list | facets | ask |
-digest | open | terminal."""
+digest | open | terminal | enqueue."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,7 @@ import time
 
 from magpie import bases as bases_mod
 from magpie import doctor as doctor_mod
+from magpie import inbox as inbox_mod
 from magpie import ingest as ingest_mod
 from magpie import settings as settings_mod
 from magpie import kb_db
@@ -40,7 +41,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,kb,reindex,search,related,list,facets,ask,digest,open,terminal}")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,kb,reindex,search,related,list,facets,ask,digest,open,terminal,enqueue}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -150,11 +151,19 @@ def build_parser(stdout, stderr):
     ter = sub.add_parser("terminal", help="open Terminal on a Claude session that can read the knowledge base")
     ter.add_argument("--kb", default=None, help="knowledge-base folder")
 
+    enq = sub.add_parser("enqueue", help="hand a link to the Magpie app's queue (the inbox)")
+    enq.add_argument("link")
+    enq.add_argument("--source", default=inbox_mod.DEFAULT_SOURCE,
+                     help="who sends it: lowercase letters, digits and '-', at most 32")
+    enq.add_argument("--json", action="store_true", help="one JSON object on stdout")
+    enq.add_argument("--base", default=None, metavar="NAME_OR_ID",
+                     help="the knowledge base the link goes into (default: the current one when the app takes it)")
+
     for sp in [ing, rei, sea, rel, lst, fac, ask, dig, opn, ter]:
         sp.add_argument("--base", default=None, metavar="NAME_OR_ID",
                         help="the knowledge base to use, by id or name (default: the current one)")
     for sp in [ing, doc, st, get, setp, kbp, kb_list, kb_add, kb_ren, kb_edit, kb_rm, kb_use,
-               rei, sea, rel, lst, fac, ask, dig, opn, ter]:
+               rei, sea, rel, lst, fac, ask, dig, opn, ter, enq]:
         sp._stderr = stderr
     return p
 
@@ -675,6 +684,41 @@ def _cmd_kb(args, stdout, stderr) -> int:
     return 0
 
 
+def _cmd_enqueue(args, stdout, stderr) -> int:
+    if not inbox_mod.valid_source(args.source):
+        stderr.write("usage: magpie enqueue [--json] [--source NAME] [--] LINK\n"
+                     "error: --source must be 1 to 32 lowercase letters, digits or '-'\n")
+        return 2
+    stem, error, kb_id = None, None, None
+    if args.base:
+        # Named now, so the app files it there even if the current base changes meanwhile.
+        base = bases_mod.find(bases_mod.load(settings_mod.load()[0])[0], args.base)
+        if base is None:
+            error = "unknown_base"
+        else:
+            kb_id = base.id
+    if error is None:
+        try:
+            stem = inbox_mod.write_link(args.link, args.source, kb=kb_id)
+        except inbox_mod.InboxError as e:
+            error = e.reason
+    track("inbox_link_enqueued", {"outcome": "ok" if error is None else error,
+                                  "source": args.source, "json": bool(args.json),
+                                  "base_named": bool(args.base)})
+    if args.json:
+        stdout.write(json.dumps({"event": "enqueued", "status": "ok" if error is None else "failed",
+                                 "id": stem, "error": error}) + "\n")
+    elif error is None:
+        stdout.write("Queued for Magpie: %s\n" % stem)
+    elif error == "bad_url":
+        stderr.write("error: not an http(s) link Magpie can read (bad_url)\n")
+    elif error == "unknown_base":
+        stderr.write("error: no knowledge base named %s (unknown_base)\n" % args.base)
+    else:
+        stderr.write("error: the link could not be written to Magpie's inbox (%s)\n" % error)
+    return 0 if error is None else 1
+
+
 def _cmd_settings(args, stdout, stderr) -> int:
     settings, warnings = settings_mod.load()
     for w in warnings:
@@ -768,6 +812,8 @@ def _dispatch(args, stdout, stderr) -> int:
             return _cmd_terminal(args, stdout, stderr)
         if args.command == "kb":
             return _cmd_kb(args, stdout, stderr)
+        if args.command == "enqueue":
+            return _cmd_enqueue(args, stdout, stderr)
         return _cmd_settings(args, stdout, stderr)
     except (BothGiven, UnknownBase):
         raise

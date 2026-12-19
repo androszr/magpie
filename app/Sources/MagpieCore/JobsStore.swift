@@ -165,6 +165,48 @@ public final class JobsStore: ObservableObject {
         history.save(jobs)
     }
 
+    /// A link from outside the popover (the inbox, `magpie enqueue`): the same checks, queue,
+    /// duplicate rule, analytics and effects as `ingest()`, but links only (a file path from
+    /// another process is refused) and the draft, prefill and highlight are left alone.
+    /// True when the link is in the queue (newly or already, as a duplicate); false when refused.
+    @discardableResult
+    public func enqueueExternal(_ text: String, source: String, kbId: String? = nil) -> Bool {
+        let sourceLabel = Self.analyticsSource(source)
+        guard InputClassifier.classify(text, fileExists: { _ in false }) == .link else {
+            Analytics.track("inbox_link_received", ["outcome": "refused", "source": .string(sourceLabel)])
+            return false
+        }
+        let input = InputClassifier.normalize(text)
+        let depth = queue.activeCount + 1
+        // The base the sender named, else the one current as the link arrives (once known),
+        // else none: the pipeline's current base when the job runs.
+        let base = bases.currentBase
+        let stamped = kbId ?? (bases.loaded ? base.id : nil)
+        let outcome = queue.enqueue(input: input, kind: .link, kbId: stamped, now: now())
+        Analytics.track("job_queued", [
+            "kind_guess": .string(Self.looksLikeVideo(input) ? "video" : "article"),
+            "queue_depth": .int(outcome.duplicate ? queue.activeCount : depth),
+            "duplicate": .bool(outcome.duplicate),
+            "base_builtin": .bool(stamped == nil || stamped == KnowledgeBase.builtinID),
+        ])
+        Analytics.track("inbox_link_received", [
+            "outcome": .string(outcome.duplicate ? "duplicate" : "queued"),
+            "source": .string(sourceLabel),
+        ])
+        if outcome.duplicate { return true }
+        run(outcome.effects)
+        sync()
+        history.save(jobs)
+        return true
+    }
+
+    /// The sender's name for analytics only when it has the inbox's own shape, else "other".
+    nonisolated static func analyticsSource(_ source: String) -> String {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
+        guard (1...32).contains(source.count), source.allSatisfy({ allowed.contains($0) }) else { return "other" }
+        return source
+    }
+
     private static func looksLikeVideo(_ input: String) -> Bool {
         guard let host = URL(string: input)?.host?.lowercased() else { return false }
         return host.contains("youtube.com") || host == "youtu.be" || host.contains("youtube-nocookie.com")

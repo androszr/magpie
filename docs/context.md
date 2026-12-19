@@ -257,6 +257,14 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
   reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
   local only, never a query, question, title or path.
+  Inbox (plan `dark-army:plans/2026-12-19-magpie-on-the-phone.md`, 2026-12-19): links from
+  outside the popover (Dark Army's phone) arrive through `magpie enqueue` (`magpie.inbox`), which
+  writes one `0600` JSON file per link into `<settings folder>/inbox` (`MAGPIE_INBOX`). The app's
+  `InboxWatcher` (started in `AppDelegate`, a 2 s `Timer`) reads it through `InboxIntake`
+  (MagpieCore, pure) and feeds each link to `JobsStore.enqueueExternal`, the popover's own path
+  minus the draft, then deletes the file. Decision: a folder owned by Magpie rather than a URL
+  scheme, so a link sent while the app is closed is kept, and the caller never writes Magpie's
+  files itself. Contract: `docs/pipeline-contract.md`, "Inbox (links from outside)".
 
 The contract is `docs/pipeline-contract.md`.
 
