@@ -44,9 +44,12 @@ class VideoError(Exception):
 
 
 def ingest_source(source: str, kb_dir, role: str, emitter, settings) -> Result:
-    """The registry entry for kind "video": a file on this Mac. Links wait for step 07."""
+    """The registry entry for kind "video": a file on this Mac, or a YouTube link."""
     path = Path(os.path.expanduser(str(source)))
     if not path.is_file():
+        from magpie import youtube_ingest
+        if youtube_ingest.is_youtube_url(str(source)):
+            return youtube_ingest.ingest_youtube(str(source), kb_dir, emitter, settings, role=role)
         return Result("failed", kind=KIND, error="not_implemented")
     return ingest_video(str(path), kb_dir=kb_dir, settings=settings, role=role, progress=emitter)
 
@@ -63,7 +66,27 @@ def _captions_segments(captions) -> List[tr.Segment]:
     return [s if isinstance(s, tr.Segment) else tr.Segment(*s) for s in captions]
 
 
-def _context(segments: Sequence[tr.Segment], claude, description: Optional[str], emitter):
+CAPTIONS_HEADING = ("YouTube captions (context only \u2014 may be auto-generated; "
+                    "the transcript above is the primary source)")
+CAPTIONS_MAX_CHARS = 60_000
+
+
+def _captions_block(captions: Union[None, str, list]) -> str:
+    """Captions as background after the transcript, never as the primary source."""
+    if isinstance(captions, list):
+        text = " ".join(s.text if isinstance(s, tr.Segment) else str(s[2]) for s in captions)
+    else:
+        text = str(captions or "")
+    plain = " ".join(text.split())
+    if not plain:
+        return ""
+    cut = len(plain) > CAPTIONS_MAX_CHARS
+    return "\n\n%s:\n%s%s" % (CAPTIONS_HEADING, plain[:CAPTIONS_MAX_CHARS],
+                               "\n(captions cut here: they were longer)" if cut else "")
+
+
+def _context(segments: Sequence[tr.Segment], claude, description: Optional[str], emitter,
+             captions_after: str = ""):
     """(context text, chunk count, warnings): the whole transcript, or points piece by piece."""
     warnings: List[str] = []
     rendered = tr.render_transcript(list(segments))
@@ -71,7 +94,8 @@ def _context(segments: Sequence[tr.Segment], claude, description: Optional[str],
     if description:
         extra = "Video description (from the uploader):\n%s\n\n" % description.strip()[:5000]
     if len(rendered) <= ONE_PASS_CHARS:
-        return extra + ("Transcript:\n" + rendered if rendered else "Transcript: none"), (1 if rendered else 0), warnings
+        return (extra + ("Transcript:\n" + rendered if rendered else "Transcript: none")
+                + captions_after), (1 if rendered else 0), warnings
     chunks = tr.chunk_segments(list(segments), CHUNK_CHARS)
     if len(chunks) > MAX_CHUNKS:
         chunks = chunks[:MAX_CHUNKS]
@@ -82,14 +106,16 @@ def _context(segments: Sequence[tr.Segment], claude, description: Optional[str],
         for t, text in understand_mod.summarise_chunk(tr.render_transcript(chunk), claude=claude):
             lines.append("[%s] %s" % (t, text) if t else text)
     return (extra + "The talk was long, so these are points summarised piece by piece, in order:\n"
-            + "\n".join(lines)), len(chunks), warnings
+            + "\n".join(lines) + captions_after), len(chunks), warnings
 
 
 def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = None,
                  metadata: Optional[Dict[str, Any]] = None, captions: Union[None, str, list] = None,
                  description: Optional[str] = None, role: str = "note", progress=None,
                  runner: Optional[Callable] = None, claude=None, locate: Optional[Callable] = None,
-                 today: Optional[date] = None) -> Result:
+                 today: Optional[date] = None,
+                 extra_front_matter: Optional[Dict[str, Any]] = None,
+                 extra_details: Optional[List[str]] = None) -> Result:
     started = time.time()
     metadata = metadata or {}
     runner = runner or tools.quiet_runner
@@ -177,7 +203,9 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
                 "channel": metadata.get("channel"), "published": metadata.get("published"),
                 "duration": tr.fmt_time(info.duration) if info.duration else None}
         try:
-            context, chunk_count, more = _context(segments, claude, description, emitter)
+            # Captions that were not the words themselves ride along as background only.
+            after = _captions_block(captions) if source_of == "mw" else ""
+            context, chunk_count, more = _context(segments, claude, description, emitter, after)
             warnings.extend(more)
             u = understand_mod.understand_video(
                 context, meta, [(f.name, tr.fmt_time(f.t)) for f in frame_list], frames_dir,
@@ -211,6 +239,7 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             details.append("Published: %s" % metadata["published"])
         if duration_text:
             details.append("Duration: %s" % duration_text)
+        details.extend(str(d) for d in (extra_details or []))
         details.append("Looked at %d key frames, %d described" % (len(frame_list), len(observations)))
         details.append("Words from: %s" % {"mw": "local transcription", "captions": "the video's captions",
                                            "none": "nothing (no spoken words found)"}[source_of])
@@ -223,7 +252,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             note = kb.Note(title=u.title, source=source, kind=KIND,
                            ingested=today or date.today(), topics=u.topics, summary=u.summary,
                            why_it_matters=u.why_it_matters, key_points=u.key_points,
-                           source_details=details, video=block)
+                           source_details=details, video=block,
+                           extra_front_matter=extra_front_matter)
             path = kb.write_note(kb_dir, note)
         except (OSError, ValueError):
             return fail("kb_write_failed")

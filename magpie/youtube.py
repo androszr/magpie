@@ -36,7 +36,7 @@ DEFAULT_BROWSER = "chrome"
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
-          "www.youtube-nocookie.com"}
+          "www.youtube-nocookie.com", "youtube-nocookie.com"}
 _PATH_PREFIXES = ("shorts", "live", "embed", "v")
 
 INFO_ALLOWLIST = ("id", "title", "channel", "channel_id", "uploader", "description",

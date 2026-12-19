@@ -32,6 +32,8 @@ ERRORS = (
     "fetch_failed",
     "extract_failed",
     "download_refused",
+    "not_a_youtube_video",
+    "nothing_to_read",
     "transcribe_failed",
     "transcribe_model_not_local",
     "frames_failed",

@@ -206,7 +206,7 @@ class FailureTests(Base):
 
 
 class RoutingTests(Base):
-    def test_youtube_links_are_not_implemented_and_never_fetch(self):
+    def test_youtube_links_without_a_video_id_fail_and_never_fetch(self):
         f = Fetcher(page_of("simple.html"))
         self.wire(f, FakeClaude(GOOD))
         sources = ["https://%s/watch?v=abc" % h for h in (
@@ -218,7 +218,7 @@ class RoutingTests(Base):
                 code, out, _ = run("ingest", src, "--kb", self.kb, "--json")
                 res = lines(out)[-1]
                 self.assertEqual((code, res["status"], res["error"], res["kind"]),
-                                 (1, "failed", "not_implemented", "video"))
+                                 (1, "failed", "not_a_youtube_video", "video"))
         self.assertEqual(f.calls, [])
         self.assertEqual(self.notes(), [])
 
