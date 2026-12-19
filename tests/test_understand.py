@@ -87,7 +87,29 @@ class ParseTests(unittest.TestCase):
     def test_key_points_trimmed_and_capped(self):
         u = self.run_one(answer(key_points=["  a  ", "", 5, None] + ["p%d" % i for i in range(20)]))
         self.assertEqual(u.key_points[0], "a")
-        self.assertEqual(len(u.key_points), 12)
+        self.assertEqual(len(u.key_points), understand.MAX_KEY_POINTS)
+
+    def test_prompt_carries_a_depth_target_that_grows_with_length(self):
+        short, long_ = FakeClaude(answer()), FakeClaude(answer())
+        run_understand(TEXT, META, kind="article", claude=short)
+        run_understand("word " * 15_000, META, kind="article", claude=long_)
+        self.assertIn("Give 5 to 8 key points and 2 to 3 sections", short.calls[0]["prompt"])
+        self.assertIn("Give 15 to 20 key points and 8 to 12 sections", long_.calls[0]["prompt"])
+
+    def test_sections_takeaways_and_caveats_parsed_tolerantly(self):
+        u = self.run_one(answer(
+            sections=[{"heading": "## How it works", "body": "Step one.\nStep two."},
+                      {"heading": "", "body": "dropped"}, "junk", {"heading": "No body"}]
+            + [{"heading": "h%d" % i, "body": "b"} for i in range(20)],
+            takeaways="- try X\n- measure Y", caveats=["vendor blog"]))
+        self.assertEqual(u.sections[0], ("How it works", "Step one.\nStep two."))
+        self.assertEqual(len(u.sections), understand.MAX_SECTIONS)
+        self.assertEqual(u.takeaways, ["try X", "measure Y"])
+        self.assertEqual(u.caveats, ["vendor blog"])
+
+    def test_missing_rich_fields_are_empty_not_errors(self):
+        u = self.run_one(answer())
+        self.assertEqual((u.sections, u.takeaways, u.caveats), ([], [], []))
 
     def test_unknown_topic_dropped(self):
         u = self.run_one(answer(topics=["automation", "crypto"]))

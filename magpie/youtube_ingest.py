@@ -428,6 +428,7 @@ def _fallback_note(vid, canon, kb_dir, emitter, claude, locate, info, captions, 
     try:
         note = kb.Note(title=u.title, source=canon, kind=KIND, ingested=today, topics=u.topics,
                        summary=u.summary, why_it_matters=u.why_it_matters, key_points=u.key_points,
+                       sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
                        source_details=details, extra_front_matter=_front(vid, info, False),
                        banner=banner)
         path = kb.write_note(kb_dir, note)

@@ -272,6 +272,7 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             note = kb.Note(title=u.title, source=source, kind=KIND,
                            ingested=today or date.today(), topics=u.topics, summary=u.summary,
                            why_it_matters=u.why_it_matters, key_points=u.key_points,
+                           sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
                            source_details=details, video=block,
                            extra_front_matter=extra_front_matter)
             path = kb.write_note(kb_dir, note)

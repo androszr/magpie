@@ -101,6 +101,7 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
         note = kb.Note(title=u.title, source=final, kind=KIND,
                        ingested=today or date.today(), topics=u.topics, summary=u.summary,
                        why_it_matters=u.why_it_matters, key_points=u.key_points,
+                       sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
                        source_details=details)
         path = kb.write_note(kb_dir, note)
     except (OSError, ValueError):
@@ -111,5 +112,6 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
         "duration_ms": int((time.time() - started) * 1000),
         "text_chars_bucket": _bucket(total), "extractor": got.extractor,
         "truncated": truncated, "topics_count": len(u.topics),
+        "key_points_count": len(u.key_points), "sections_count": len(u.sections),
         "claude_retried": "claude_retried" in u.warnings})
     return Result("ok", note_path=str(path), title=u.title, kind=KIND, warnings=warnings)

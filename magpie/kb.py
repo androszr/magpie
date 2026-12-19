@@ -59,6 +59,9 @@ class Note:
     video: Optional[VideoBlock] = None
     extra_front_matter: Optional[Dict[str, Any]] = None  # additive keys (text, int or bool)
     banner: Optional[str] = None  # a Markdown line shown directly under the front matter
+    sections: List[Tuple[str, str]] = field(default_factory=list)  # (heading, body): "In detail"
+    takeaways: List[str] = field(default_factory=list)  # "What we could try"
+    caveats: List[str] = field(default_factory=list)
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -142,6 +145,16 @@ def render_note(note: Note, stem: str = "") -> str:
         "",
     ]
     lines += ["- %s" % p for p in note.key_points]
+    if note.sections:
+        lines += ["", "## In detail"]
+        for heading, body in note.sections:
+            lines += ["", "### %s" % heading, "", body]
+    if note.takeaways:
+        lines += ["", "## What we could try", ""]
+        lines += ["- %s" % t for t in note.takeaways]
+    if note.caveats:
+        lines += ["", "## Caveats", ""]
+        lines += ["- %s" % c for c in note.caveats]
     if v is not None and v.observations:
         lines += ["", "## What the video shows", ""]
         for t, frame, text in v.observations:

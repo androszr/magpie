@@ -31,6 +31,27 @@ class Understanding:
     topics: List[str]
     warnings: List[str] = field(default_factory=list)
     visual_notes: List[Tuple[str, str]] = field(default_factory=list)  # (frame file, observation)
+    sections: List[Tuple[str, str]] = field(default_factory=list)  # (heading, body), in order
+    takeaways: List[str] = field(default_factory=list)
+    caveats: List[str] = field(default_factory=list)
+
+
+MAX_KEY_POINTS = 20
+MAX_SECTIONS = 12
+
+
+def depth_line(chars: int) -> str:
+    """How much note a source of this length deserves: a longer item keeps more of itself."""
+    if chars < 5_000:
+        points, sections = "5 to 8", "2 to 3"
+    elif chars < 20_000:
+        points, sections = "8 to 12", "3 to 6"
+    elif chars < 60_000:
+        points, sections = "12 to 16", "5 to 9"
+    else:
+        points, sections = "15 to 20", "8 to 12"
+    return ("DEPTH: the item is about %d characters long. Give %s key points and %s sections."
+            % (chars, points, sections))
 
 
 def fit_text(text: str) -> Tuple[str, bool, int]:
@@ -59,6 +80,7 @@ def build_prompt(text: str, meta: Dict[str, Any], kind: str, error: str = "") ->
         if meta.get(key):
             lines.append("%s: %s" % (label, _defang(" ".join(str(meta[key]).split()))))
     safe = _defang(text)
+    lines.append(depth_line(len(text)))
     out = head.rstrip() + "\n\n" + "\n".join(lines) + "\n\n" + START + "\n" + safe + "\n" + END + "\n"
     if error:
         out += ("\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error)
@@ -80,7 +102,22 @@ def _points(value: Any) -> List[str]:
             item = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", item).strip()
             if item:
                 out.append(item)
-    return out[:12]
+    return out[:MAX_KEY_POINTS]
+
+
+def _sections(value: Any) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        heading, body = item.get("heading"), item.get("body")
+        if not isinstance(heading, str) or not isinstance(body, str):
+            continue
+        heading = _clean_line(heading).lstrip("#").strip()
+        body = body.strip()
+        if heading and body:
+            out.append((heading, body))
+    return out[:MAX_SECTIONS]
 
 
 def _visual_notes(value: Any, frames: Sequence[str], warnings: List[str]) -> List[Tuple[str, str]]:
@@ -136,7 +173,10 @@ def _validate(obj: Dict[str, Any], meta: Dict[str, Any],
     if not title:
         title = _clean_line(str(meta.get("title") or meta.get("site") or "Untitled"))
     notes = _visual_notes(obj.get("visual_notes"), frames, warnings) if frames is not None else []
-    return Understanding(title, summary.strip(), why.strip(), points, topics, warnings, notes)
+    return Understanding(title, summary.strip(), why.strip(), points, topics, warnings, notes,
+                         sections=_sections(obj.get("sections")),
+                         takeaways=_points(obj.get("takeaways"))[:8],
+                         caveats=_points(obj.get("caveats"))[:6])
 
 
 def understand(text: str, meta: Dict[str, Any], *, kind: str, claude) -> Understanding:
@@ -183,6 +223,7 @@ def build_video_prompt(context: str, meta: Dict[str, Any], frames: Sequence[Tupl
                        ("Published", "published"), ("Duration", "duration")):
         if meta.get(key):
             lines.append("%s: %s" % (label, _defang(" ".join(str(meta[key]).split()))))
+    lines.append(depth_line(len(context)))
     out = (head.rstrip() + "\n\n" + video.rstrip() + "\n\n" + "\n".join(lines) + "\n\n"
            + START + "\n" + _defang(context) + "\n" + END + "\n")
     if error:

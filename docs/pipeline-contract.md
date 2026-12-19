@@ -287,8 +287,10 @@ name clash becomes `-2`, `-3`, up to `-99`.
 Front matter between `---` lines with `title`, `source`, `kind`, `ingested`
 (ISO date) and `topics: [...]`; every string is a JSON double-quoted scalar.
 Then `# <title>`, then the sections `## Summary`,
-`## Why it matters for our AI stack`, `## Key points`, `## Source details`, in
-that order, and last the generated `magpie:topics` block (a `## Topics` list of
+`## Why it matters for our AI stack`, `## Key points`, then — when the
+understanding gave them — `## In detail` (one `### <heading>` per part of the
+item, in its order), `## What we could try` and `## Caveats`, then (videos)
+`## What the video shows`, then `## Source details`, in that order, and last the generated `magpie:topics` block (a `## Topics` list of
 relative links to the topic pages). The five fixed topics:
 `models-and-open-source-migration`, `costs-and-invoices`, `automation`,
 `skills-technical`, `skills-business`.
