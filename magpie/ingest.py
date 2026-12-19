@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
-from magpie.progress import Emitter, Result
+from magpie.progress import ERRORS, Emitter, Result
 
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com",
                  "music.youtube.com", "youtu.be")
@@ -50,8 +50,25 @@ def run_ingest(source, kb_dir, role, emitter: Emitter, settings) -> Result:
     fn = INGESTERS.get(kind)
     if fn is None:
         return Result("failed", kind=kind, error="not_implemented")
+    err_stream = emitter.err if emitter.err is not None else sys.stderr
     try:
-        return fn(source, kb_dir, role, emitter, settings)
+        result = fn(source, kb_dir, role, emitter, settings)
     except Exception:
-        traceback.print_exc(file=emitter.err if emitter.err is not None else sys.stderr)
+        traceback.print_exc(file=err_stream)
         return Result("failed", kind=kind, error="internal")
+    problem = _result_problem(result)
+    if problem:
+        err_stream.write("error: the %s ingester returned %s\n" % (kind, problem))
+        return Result("failed", kind=kind, error="internal")
+    return result
+
+
+def _result_problem(r) -> Optional[str]:
+    """Why r breaks the result-line contract, or None when it is valid."""
+    if not isinstance(r, Result):
+        return "a %s, not a Result" % type(r).__name__
+    if r.status == "ok":
+        return "an ok result with an error" if r.error is not None else None
+    if r.status == "failed":
+        return None if r.error in ERRORS else "an unknown error reason %r" % (r.error,)
+    return "an unknown status %r" % (r.status,)

@@ -50,7 +50,8 @@ otherwise one of the error reasons below. `kind` is `article`, `video` or
 `not_implemented` (no ingester registered for the kind yet),
 `unsupported_input`, `not_found`, `tool_missing`, `fetch_failed`,
 `extract_failed`, `download_refused`, `transcribe_failed`, `claude_failed`,
-`kb_write_failed`, `internal` (an unexpected exception; traceback on stderr).
+`kb_write_failed`, `internal` (an unexpected exception, or an ingester
+returning a result outside this contract; the cause on stderr).
 
 ## Exit codes
 
@@ -107,7 +108,8 @@ Then `# <title>`, a `**Topics:**` line of relative links, then the sections
 Only the Mac's own `claude` CLI, never an API key or an SDK:
 `claude -p --output-format json --allowed-tools Read [--add-dir DIR ...]`, the
 prompt on stdin. The child environment drops `ANTHROPIC_API_KEY`,
-`ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX`.
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and
+`CLAUDE_CODE_USE_VERTEX`.
 Claude returns its understanding as JSON; the code writes the files.
 The mission prompt is `magpie/prompts/mission.md`.
 

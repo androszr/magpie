@@ -89,6 +89,20 @@ class IngestTests(CliBase):
         self.assertIn("kaboom", err)
         self.assertNotIn("kaboom", out)
 
+    def test_malformed_ingester_result_still_ends_in_a_result_line(self):
+        bad = [None, Result("failed", kind="article", error="weird"),
+               Result("ok", kind="article", error="fetch_failed"),
+               Result("maybe", kind="article")]
+        for r in bad:
+            with self.subTest(result=r):
+                ingest.register("article", lambda *a, r=r: r)
+                code, out, err = run("ingest", "https://example.com/p", "--json")
+                self.assertEqual(code, 1)
+                last = json_lines(out)[-1]
+                self.assertEqual((last["event"], last["status"], last["error"]),
+                                 ("result", "failed", "internal"))
+                self.assertIn("ingester returned", err)
+
     def test_kb_flag_overrides_settings_and_role_passes_through(self):
         seen = {}
 
