@@ -2,7 +2,8 @@
 
 Every case runs the guard as a subprocess against doctored copies in a temp
 directory, through its path arguments — the real entitlements are never
-written. The one no-argument case reads the real tree and must stay green.
+written. The one no-argument case reads the real tree and must stay green: it
+passes through the skip line while this project has no `ios/` tree.
 """
 
 import os
@@ -14,6 +15,7 @@ import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO_ROOT, 'scripts', 'check-entitlements.py')
+SKIP = 'entitlements: skipped — no ios/Config in this project\n'
 
 
 def run(*paths: str, cwd: str = REPO_ROOT) -> subprocess.CompletedProcess:
@@ -131,7 +133,36 @@ class CheckEntitlementsTests(unittest.TestCase):
         self.assertIn('pass exactly two entitlements paths, or none', result.stdout)
 
     def test_no_arguments_checks_the_real_tree_and_passes(self) -> None:
-        self.assertPasses(run())
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, '')
+        has_tree = os.path.exists(os.path.join(REPO_ROOT, 'ios', 'Config'))
+        self.assertEqual(result.stdout, '' if has_tree else SKIP)
+
+    def test_no_arguments_in_a_project_without_ios_skips(self) -> None:
+        result = run(cwd=self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, SKIP)
+        self.assertEqual(result.stderr, '')
+
+    def test_missing_explicit_paths_still_fail(self) -> None:
+        result = run(
+            os.path.join(self.tmp, 'nope-a.entitlements'),
+            os.path.join(self.tmp, 'nope-b.entitlements'),
+            cwd=self.tmp,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('skipped', result.stdout)
+
+    def test_no_arguments_with_only_the_debug_twin_fails_naming_release(self) -> None:
+        config = os.path.join(self.tmp, 'ios', 'Config')
+        os.makedirs(config)
+        write(config, 'Magpie-Debug.entitlements', {})
+        result = run(cwd=self.tmp)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('::error::entitlements:', result.stdout)
+        self.assertIn('Magpie-Release.entitlements', result.stdout)
+        self.assertEqual(result.stderr, '')
 
     def tree(self, debug_name: str, debug: dict, release: dict) -> None:
         config = os.path.join(self.tmp, 'ios', 'Config')

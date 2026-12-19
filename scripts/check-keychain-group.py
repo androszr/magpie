@@ -18,8 +18,15 @@ Counted as plain text rather than parsed, so the check is the same whether the
 reference sits in `keychain-access-groups` or a custom Info key. Pass file paths
 as arguments to run the guard against doctored copies — that is how its bite is
 tested.
+
+With no arguments and none of the default files on disk, the guard prints one
+`keychain-group: skipped — no ios/Config in this project` line and exits 0:
+this project's app has no config files under ios/ (the `menubar-shell`
+decision). That skip is for the no-argument run only; explicit paths that do
+not exist still fail, and a half-present ios/Config is an error.
 """
 
+import os
 import sys
 
 DEFAULT_FILES = (
@@ -36,7 +43,25 @@ def count(path: str) -> int:
         return handle.read().count(TOKEN)
 
 
+def absent_or_broken():
+    """None when every default file is present; else the exit code to return."""
+    missing = [path for path in DEFAULT_FILES if not os.path.exists(path)]
+    if len(missing) == len(DEFAULT_FILES):
+        print('keychain-group: skipped — no ios/Config in this project')
+        return 0
+    for path in missing:
+        print(
+            f'::error::keychain-group: {path} is missing — the other ios/Config files '
+            'are present, so this is a broken tree, not an absent one'
+        )
+    return 1 if missing else None
+
+
 def main(argv: list[str]) -> int:
+    if not argv:
+        early = absent_or_broken()
+        if early is not None:
+            return early
     files = tuple(argv) if argv else DEFAULT_FILES
     counts = {path: count(path) for path in files}
 

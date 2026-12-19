@@ -96,9 +96,9 @@ Run all of these every time; report each as a criterion.
 | No Double near money | `grep -rn 'Double(' ios --include='*.swift' \| grep -v '<the one sanctioned chart-geometry file from docs/context.md>'` | no output |
 | No minute without both digits | `grep -rn --include='*.swift' -e '\.minute()' ios` | no output |
 | No ATS exception in a shipping plist | `grep -l 'NSAppTransportSecurity' ios/Config/Info.plist ios/Config/Info-*.plist \| grep -v -- '-Debug'` | no output |
-| Entitlements in step | `python3 scripts/check-entitlements.py` | exit 0 |
-| Privacy strings declared | `python3 scripts/check-privacy-strings.py` | exit 0 |
-| Keychain group not inlined | `python3 scripts/check-keychain-group.py` | exit 0, no output (no file references it, or every file exactly once) |
+| Entitlements in step | `python3 scripts/check-entitlements.py` | exit 0 (prints a skip line when the project has no ios/ tree) |
+| Privacy strings declared | `python3 scripts/check-privacy-strings.py` | exit 0 (prints a skip line when the project has no ios/ tree) |
+| Keychain group not inlined | `python3 scripts/check-keychain-group.py` | exit 0 (prints a skip line when the project has no ios/ tree); otherwise no output (no file references it, or every file exactly once) |
 | Background tasks registered | for each `BGTaskScheduler.register(forTaskWithIdentifier: "<id>"` in `ios/`, `grep -c '<id>' ios/Config/Info.plist` | ≥1 per identifier |
 
 Notes on those checks: the `Double(` grep exempts exactly one file by name —

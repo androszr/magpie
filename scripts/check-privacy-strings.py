@@ -22,8 +22,15 @@ App Store review reads it.
 Parsed rather than diffed, so a comment or a reordering is not a failure and a
 real key change is. Pass the two app-plist paths as arguments to run the guard
 against doctored copies — that is how its bite is tested.
+
+With no arguments and neither app plist on disk, the guard prints one
+`privacy-strings: skipped — no ios/Config in this project` line and exits 0:
+this project's app is a Mac menu-bar app with no Info.plist under ios/ (the
+`menubar-shell` decision). That skip is for the no-argument run only; explicit
+paths that do not exist still fail, and a half-present ios/Config is an error.
 """
 
+import os
 import plistlib
 import sys
 
@@ -49,7 +56,25 @@ def load(path: str) -> dict:
         return plistlib.load(handle)
 
 
+def absent_or_broken():
+    """None when the default plists are all present; else the exit code to return."""
+    missing = [path for path in APP_PLISTS if not os.path.exists(path)]
+    if len(missing) == len(APP_PLISTS):
+        print('privacy-strings: skipped — no ios/Config in this project')
+        return 0
+    for path in missing:
+        print(
+            f'::error::privacy-strings: {path} is missing — the other ios/Config files '
+            'are present, so this is a broken tree, not an absent one'
+        )
+    return 1 if missing else None
+
+
 def main(argv: list[str]) -> int:
+    if not argv:
+        early = absent_or_broken()
+        if early is not None:
+            return early
     app_plists = tuple(argv) if argv else APP_PLISTS
     if len(app_plists) != 2:
         print('::error::privacy-strings: pass exactly two app-plist paths, or none')

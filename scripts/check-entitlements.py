@@ -17,6 +17,12 @@ Parsed rather than diffed, so a comment or a reordering is not a failure and a
 real key change is. Pass the Debug and Release entitlements paths as arguments
 (in that order) to run the guard against doctored copies — that is how its bite
 is tested.
+
+With no arguments and none of the default files on disk, the guard prints one
+`entitlements: skipped — no ios/Config in this project` line and exits 0: this
+project's app has no entitlements file (the `menubar-shell` decision), so there
+is nothing to compare. That skip is for the no-argument run only; explicit
+paths that do not exist still fail, and a half-present ios/Config is an error.
 """
 
 import os
@@ -47,7 +53,31 @@ def load(path: str) -> dict:
         return plistlib.load(handle)
 
 
+def absent_or_broken():
+    """None when the default tree is complete; else the exit code to return."""
+    debug_present = any(os.path.exists(path) for path in DEBUG_CANDIDATES)
+    release_present = os.path.exists(RELEASE)
+    if not debug_present and not release_present:
+        print('entitlements: skipped — no ios/Config in this project')
+        return 0
+    missing = []
+    if not debug_present:
+        missing.append(' or '.join(DEBUG_CANDIDATES))
+    if not release_present:
+        missing.append(RELEASE)
+    for path in missing:
+        print(
+            f'::error::entitlements: {path} is missing — the other ios/Config files '
+            'are present, so this is a broken tree, not an absent one'
+        )
+    return 1 if missing else None
+
+
 def main(argv: list[str]) -> int:
+    if not argv:
+        early = absent_or_broken()
+        if early is not None:
+            return early
     paths = tuple(argv) if argv else (DEBUG, RELEASE)
     if len(paths) != 2:
         print('::error::entitlements: pass exactly two entitlements paths, or none')

@@ -50,9 +50,13 @@ below are the layout the guard scripts expect.
 ```bash
 # 1. Entitlements: Debug and Release identical except aps-environment (optional:
 #    an app with no push carries it in neither file, and that is consistent).
+#    A single `entitlements: skipped — no ios/Config in this project` line with
+#    exit 0 is also a pass (the project has no ios/ tree).
 python3 scripts/check-entitlements.py
 
 # 2. Privacy strings: every reachable gate declared in both app plists, none in extensions.
+#    A single `privacy-strings: skipped — no ios/Config in this project` line with
+#    exit 0 is also a pass.
 python3 scripts/check-privacy-strings.py
 
 # 3. ATS exception in a shipping plist.
@@ -69,7 +73,8 @@ grep -rn --include='*.swift' -e '\.minute()' ios
 
 # 6. Keychain group referenced by build setting: no file references the group is
 #    consistent; once one does, every file references it exactly once. Exit 0 and
-#    no output is a pass; each ::error:: line names a file that is out of step.
+#    no output is a pass, and so is a single
+#    `keychain-group: skipped — no ios/Config in this project` line with exit 0; each ::error:: line names a file that is out of step.
 python3 scripts/check-keychain-group.py
 
 # 7. Background task identifiers registered.
