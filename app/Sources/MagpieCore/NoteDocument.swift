@@ -46,7 +46,16 @@ public enum NoteDocument {
             }
             if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 flush()
-                blocks.append(.bullet(inlines: parseInlines(String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces))))
+                let item = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                // `- **[00:03]** ![00:03](x-frames/f.jpg)`: the Every frame timeline puts the
+                // picture on the bullet's own line. Draw it as a picture, not as `!` and a link.
+                if let start = item.range(of: "![", options: .backwards), let image = parseImage(String(item[start.lowerBound...])) {
+                    let lead = item[..<start.lowerBound].trimmingCharacters(in: .whitespaces)
+                    if !lead.isEmpty { blocks.append(.bullet(inlines: parseInlines(lead))) }
+                    blocks.append(image)
+                    continue
+                }
+                blocks.append(.bullet(inlines: parseInlines(item)))
                 continue
             }
             if let image = parseImage(line) {

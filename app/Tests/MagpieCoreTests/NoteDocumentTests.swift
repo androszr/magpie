@@ -19,6 +19,19 @@ final class NoteDocumentTests: XCTestCase {
         ])
     }
 
+    func testEveryFrameBulletBecomesItsLabelThenThePicture() {
+        XCTAssertEqual(NoteDocument.parse("## Every frame\n\n- **[00:03]** ![00:03](talk-frames/f001.jpg)\n- ![00:06](talk-frames/f002.jpg)"), [
+            .heading(level: 2, inlines: [text("Every frame")]),
+            .bullet(inlines: [.bold("[00:03]")]), .image(alt: "00:03", target: "talk-frames/f001.jpg"),
+            .image(alt: "00:06", target: "talk-frames/f002.jpg"),
+        ])
+    }
+
+    func testBulletWithAPictureMidLineStaysText() {
+        XCTAssertEqual(NoteDocument.parse("- see ![a](b.jpg) here"),
+                       [.bullet(inlines: [text("see !"), .link(label: "a", target: "b.jpg"), text(" here")])])
+    }
+
     func testBullets() {
         XCTAssertEqual(NoteDocument.parse("- one\n* two"), [.bullet(inlines: [text("one")]), .bullet(inlines: [text("two")])])
     }

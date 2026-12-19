@@ -11,7 +11,8 @@ struct LibraryNoteView: View {
                 Text("Choose a note to read it.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    // Lazy: a long video note holds hundreds of frames; only the visible ones load.
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         if let message = library.documentMessage { Text(message).foregroundStyle(.secondary) }
                         ForEach(Array(library.documentBlocks.enumerated()), id: \.offset) { _, block in
                             blockView(block)
@@ -78,8 +79,18 @@ struct LibraryNoteView: View {
         let folder = URL(fileURLWithPath: note).deletingLastPathComponent()
         let file = folder.appendingPathComponent(target.removingPercentEncoding ?? target).standardized.resolvingSymlinksInPath()
         guard file.path.hasPrefix(folder.standardized.resolvingSymlinksInPath().path + "/") else { return nil }
-        return NSImage(contentsOf: file)
+        if let cached = Self.images.object(forKey: file.path as NSString) { return cached }
+        guard let image = NSImage(contentsOf: file) else { return nil }
+        Self.images.setObject(image, forKey: file.path as NSString)
+        return image
     }
+
+    /// Frames read once, not on every redraw (typing in the search box redraws this view).
+    private static let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 200
+        return cache
+    }()
 
     private func attributed(_ inlines: [Inline]) -> AttributedString {
         var out = AttributedString()
