@@ -23,7 +23,7 @@ class BinTests(unittest.TestCase):
                               env=self.env, cwd=self.dir)
 
     def test_ingest_ends_not_implemented(self):
-        r = self.run_bin("ingest", "https://example.com/post", "--json",
+        r = self.run_bin("ingest", "https://youtu.be/dQw4w9WgXcQ", "--json",
                          "--kb", os.path.join(self.dir, "kb"))
         self.assertEqual(r.returncode, 1)
         lines = [json.loads(l) for l in r.stdout.splitlines()]

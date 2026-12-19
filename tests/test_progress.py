@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import unittest
 
 from magpie.progress import ERRORS, STAGES, Emitter, Result
@@ -18,7 +19,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(STAGES[0], "queued")
         self.assertEqual(STAGES[-1], "done")
         self.assertIn("not_implemented", ERRORS)
-        self.assertEqual(len(ERRORS), 11)
+        self.assertEqual(len(ERRORS), 18)
 
     def test_progress_line_shape(self):
         out = io.StringIO()
@@ -70,6 +71,13 @@ class ProgressTests(unittest.TestCase):
         e.result(Result("failed", error="internal"))
         self.assertEqual(out.flushes, 2)
         self.assertEqual(len(out.getvalue().splitlines()), 2)
+
+    def test_menu_bar_app_has_plain_words_for_every_error_reason(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "app", "Sources", "MagpieCore", "Job.swift")) as fh:
+            swift = fh.read()
+        missing = [r for r in ERRORS if 'case "%s":' % r not in swift]
+        self.assertEqual(missing, [], "Job.swift shows these as raw codes")
 
 
 if __name__ == "__main__":

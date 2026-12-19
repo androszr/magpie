@@ -72,6 +72,10 @@ final class JobStateTests: XCTestCase {
         XCTAssertEqual(FailureReason.pipeline("zzz").plainText, "Failed (zzz)")
         XCTAssertTrue(FailureReason.pipeline("fetch_failed").plainText.hasPrefix("Failed"))
         XCTAssertNotEqual(FailureReason.pipeline("fetch_failed").plainText, "Failed (fetch_failed)")
+        for code in ["bad_url", "blocked_address", "http_error", "too_large",
+                     "unsupported_content", "no_text", "invalid_claude_output"] {
+            XCTAssertNotEqual(FailureReason.pipeline(code).plainText, "Failed (\(code))", code)
+        }
         XCTAssertEqual(FailureReason(code: "no_result"), .noResult)
         XCTAssertEqual(FailureReason.interrupted.code, "interrupted")
     }

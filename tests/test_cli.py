@@ -62,9 +62,14 @@ class IngestTests(CliBase):
     def test_unsupported(self):
         txt = Path(self.dir) / "a.txt"
         txt.write_text("x")
-        for src in ("ftp://example.com/a", str(txt), "hello", "file:///etc/hosts"):
+        for src in (str(txt), "hello", "file:///etc/hosts"):
             _, out, _ = run("ingest", src, "--json")
             self.assertEqual(json_lines(out)[-1]["error"], "unsupported_input", src)
+
+    def test_other_schemes_are_bad_url(self):
+        for src in ("ftp://example.com/a", "http://", "gopher://x/y"):
+            _, out, _ = run("ingest", src, "--json")
+            self.assertEqual(json_lines(out)[-1]["error"], "bad_url", src)
 
     def test_usage_errors_exit_2_with_empty_stdout(self):
         for argv in ([], ["ingest"], ["ingest", "x", "--role", "bogus"], ["bogus"]):

@@ -16,7 +16,7 @@ bin/magpie settings set KEY VALUE
 ```
 
 `SOURCE` is an article URL, a YouTube URL (`youtube.com`, `www.`, `m.`,
-`music.` or `youtu.be`) or a path to a local video (`.mp4 .mov .m4v .mkv
+`music.`, `youtube-nocookie.com` or `youtu.be`) or a path to a local video (`.mp4 .mov .m4v .mkv
 .webm`). Any other `http(s)` URL is an article. `--kb` overrides the settings
 `kb_dir`. `--role baseline` is accepted and passed to the ingester (step 08).
 
@@ -48,10 +48,39 @@ otherwise one of the error reasons below. `kind` is `article`, `video` or
 ## Error reasons
 
 `not_implemented` (no ingester registered for the kind yet),
-`unsupported_input`, `not_found`, `tool_missing`, `fetch_failed`,
-`extract_failed`, `download_refused`, `transcribe_failed`, `claude_failed`,
-`kb_write_failed`, `internal` (an unexpected exception, or an ingester
-returning a result outside this contract; the cause on stderr).
+`unsupported_input`, `not_found`, `bad_url` (not a plain http(s) link, or a
+link carrying a user name or password), `blocked_address` (the host resolves to
+a loopback, private, link-local, multicast, reserved or unspecified address,
+checked on every redirect hop), `http_error` (status 300 or above, or a
+redirect without a target), `too_large` (page over 5,000,000 bytes),
+`unsupported_content` (not `text/html` or `application/xhtml+xml`), `no_text`
+(under 200 characters of readable text), `tool_missing`, `fetch_failed`
+(timeout, DNS, connection, or more than 5 redirects), `extract_failed`,
+`download_refused`, `transcribe_failed`, `claude_failed`,
+`invalid_claude_output` (Claude's answer unreadable twice), `kb_write_failed`,
+`internal` (an unexpected exception, or an ingester returning a result outside
+this contract; the cause on stderr).
+
+## Warnings
+
+Result `warnings` are codes: `extractor_missing` and `extractor_failed` (the
+article text came from the built-in fallback), `text_truncated`,
+`claude_retried`, `topic_dropped` (a topic outside the five was ignored),
+`no_topics` (filed with none), plus the yt-dlp ones under Tool update.
+
+## Article reading limit
+
+An article is read whole by Claude up to `MAX_CLAUDE_CHARS` (300,000
+characters, `magpie/understand.py`). Beyond it the text is cut at the last
+paragraph break before the limit, the warning `text_truncated` is added, a
+progress message says so, and `## Source details` records "Read the first N of
+M characters". Articles are fetched by `magpie/fetch.py` (the only module that
+touches the network): verified TLS only, no cookies, no compression, 20 s
+per read and 60 s for the whole page; where the system Python cannot build a certificate chain the same
+request is retried hop by hop through `/usr/bin/curl`. Claude reads an article
+with no tools and an empty working directory (`--tools ""`): the page is
+untrusted text. Any `scheme://` link other than `http(s)` and `file` is
+`bad_url`.
 
 ## Exit codes
 
