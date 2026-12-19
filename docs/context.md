@@ -252,6 +252,11 @@ Decisions, all 2026-12-19:
 - The Claude child process has `ANTHROPIC_API_KEY` stripped from its
   environment, so the CLI always uses the Mac's own sign-in (plan
   `goals/2026-12-19-magpie-foundation/plans/01-foundation.md`).
+- Every `claude -p` child gets `--setting-sources ""` from the one `ISOLATION_FLAGS` constant in
+  `magpie/claude.py`, so the person's user, project and local settings and hooks never reach a
+  child reading untrusted text (plan `claude-child-setting-isolation`). Not `--bare`: it skips the
+  keychain sign-in. Residual: plugins are still listed, but no hook runs. Ask in Terminal is
+  unchanged on purpose.
 - The five iOS build, test and guard gates and the two iOS workflows were
   removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
   stay on disk, dormant, and nothing runs them (same plan).

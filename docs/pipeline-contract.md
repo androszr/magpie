@@ -462,8 +462,14 @@ matter `title`, `kind: "answer"`, `asked`, `mode` and relative links (`../notes/
 ## Claude invocation
 
 Only the Mac's own `claude` CLI, never an API key or an SDK:
-`claude -p --output-format json --allowed-tools Read [--add-dir DIR ...]`, the
-prompt on stdin. The child environment drops `ANTHROPIC_API_KEY`,
+`claude -p --output-format json --setting-sources "" --strict-mcp-config
+--permission-prompts none --tools ""` (understanding, ask, digest) or `--tools Read
+[--add-dir DIR ...]` (video frames, baseline), the prompt on stdin.
+The child loads no user, project or local settings, so no permission rules, extra
+directories, permission mode, hooks or settings `env` from the person's Claude setup apply.
+Plugins may still be listed, but no hook runs and no tool exists to use them; managed
+settings still apply. `--bare` is not used: it skips the keychain sign-in.
+`scripts/claude_isolation_canary.py [--control]` is the opt-in live check. The child environment drops `ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and
 `CLAUDE_CODE_USE_VERTEX`.
 Claude returns its understanding as JSON; the code writes the files.
