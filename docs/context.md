@@ -149,8 +149,9 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   gain the optional `## Against where we are today` section, and an article keeps its full text
   in `notes/<stem>.source.md` (written first, so a note never links to a missing file;
   `kb_index.list_notes` skips it like the transcript). Notes filed earlier keep their shape and
-  are not backfilled. The `youtube_ingest` captions fallback uses its own prompt and files
-  without the new facts unless the answer carries them.
+  are not backfilled. The `youtube_ingest` captions fallback uses its own prompt: it files a
+  summary line (derived from the summary when the answer has none) and whatever names or
+  tags the answer carries, never a baseline relation.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain

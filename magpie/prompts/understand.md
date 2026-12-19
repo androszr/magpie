@@ -29,8 +29,9 @@ The object has these keys:
   family and version). Exact names. Empty when none.
 - "tools": array of at most 12 strings: named products, frameworks or services in the item
   that are not models. Exact names. Empty when none.
+  When the KNOWN NAMES data block at the end of these instructions lists the same vendor,
+  model or tool, use its spelling.
 - "tags": array of at most 8 short lowercase keywords for the item's subject.
-  Reuse a spelling from this list when you mean the same vendor, model or tool as one in the KNOWN NAMES data block at the end of these instructions.
 - "topics": array of topic slugs chosen ONLY from this fixed list (use none that do not fit):
 @@TOPICS@@
 

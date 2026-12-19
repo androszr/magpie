@@ -208,6 +208,16 @@ class FallbackTests(Base):
         self.assertTrue(call["no_tools"])
         self.assertEqual(self.fake_tools.calls, [])  # no mw, no ffmpeg, no ffprobe
 
+    def test_fallback_note_carries_a_summary_line_and_no_baseline(self):
+        os.makedirs(self.kb, exist_ok=True)
+        Path(self.kb, "baseline.md").write_text("# Where we are today\n\nWe use one model.\n")
+        code, _, result = self.run_cli(SHARE, mode="bot_check")
+        self.assertEqual((code, result["status"]), (0, "ok"))
+        fm, body = kb_index.split_front_matter(self.note_texts()[0])
+        self.assertTrue(isinstance(fm.get("summary"), str) and fm["summary"].strip())
+        self.assertNotIn("baseline", fm)
+        self.assertNotIn("## Against where we are today", body)
+
     def test_refused_with_nothing_to_read(self):
         code, stages, result = self.run_cli(SHARE, mode="bot_check", FAKE_YTDLP_EMPTY="1")
         self.assertEqual((code, result["status"], result["error"]), (1, "failed", "nothing_to_read"))
