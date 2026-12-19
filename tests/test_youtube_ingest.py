@@ -136,17 +136,24 @@ class FullIngestTests(Base):
         self.assertNotIn(self.dir, notes[0])
         self.assertNotIn("could not be downloaded", notes[0])
         argv = self.ytdlp_calls()[0]
-        self.assertEqual(argv[argv.index("--cookies-from-browser") + 1], "chrome")
+        self.assertNotIn("--cookies-from-browser", argv)  # signed out first
         self.assertNotIn("--cookies", argv)
 
-    def test_the_download_is_signed_in_through_the_browser_and_never_a_file(self):
+    def test_the_download_starts_signed_out_and_never_uses_a_cookie_file(self):
         self.run_cli(SHARE)
         calls = self.ytdlp_calls()
         self.assertEqual(len(calls), 1)
         argv = calls[0]
-        self.assertEqual(argv[argv.index("--cookies-from-browser") + 1], "chrome")
+        self.assertNotIn("--cookies-from-browser", argv)
         self.assertNotIn("--cookies", argv)
         self.assertEqual(argv[-1], CANON)  # no si, t or list reaches yt-dlp
+
+    def test_a_sign_in_wall_is_passed_through_the_browser(self):
+        code, _, result = self.run_cli(SHARE, mode="needs_sign_in")
+        self.assertEqual((code, result["status"]), (0, "ok"))
+        first, second = self.ytdlp_calls()
+        self.assertNotIn("--cookies-from-browser", first)
+        self.assertEqual(second[second.index("--cookies-from-browser") + 1], "chrome")
 
     def test_claude_gets_the_transcript_first_and_captions_as_context_only(self):
         self.run_cli(SHARE)
