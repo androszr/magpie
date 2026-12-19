@@ -222,11 +222,11 @@ class RoutingTests(Base):
         self.assertEqual(f.calls, [])
         self.assertEqual(self.notes(), [])
 
-    def test_baseline_role_with_article_is_not_implemented(self):
+    def test_baseline_role_with_article_needs_a_video(self):
         f = Fetcher(page_of("simple.html"))
         self.wire(f, FakeClaude(GOOD))
         code, out, _ = run("ingest", URL, "--role", "baseline", "--kb", self.kb, "--json")
-        self.assertEqual((code, lines(out)[-1]["error"]), (1, "not_implemented"))
+        self.assertEqual((code, lines(out)[-1]["error"]), (2, "baseline_needs_video"))
         self.assertEqual(f.calls, [])
 
     def test_article_ingester_registered_by_default(self):

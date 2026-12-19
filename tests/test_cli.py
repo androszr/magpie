@@ -141,8 +141,8 @@ class IngestTests(CliBase):
             return Result("ok", note_path="x", kind="article")
         ingest.register("article", fake)
         run("settings", "set", "kb_dir", "/from/settings")
-        run("ingest", "https://example.com/p", "--kb", "/from/flag", "--role", "baseline")
-        self.assertEqual(seen, {"kb": "/from/flag", "role": "baseline"})
+        run("ingest", "https://example.com/p", "--kb", "/from/flag", "--role", "note")
+        self.assertEqual(seen, {"kb": "/from/flag", "role": "note"})
         run("ingest", "https://example.com/p")
         self.assertEqual(seen["kb"], "/from/settings")
 

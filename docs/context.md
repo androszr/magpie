@@ -129,6 +129,13 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   is `nothing_to_read`. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
   repeat is reported, never re-filed (no `--refresh`). Tests fake the seams through
   `youtube_ingest.SEAMS`.
+- Baseline role (plan `goals/2026-12-19-magpie-foundation/plans/08-baseline.md`,
+  2026-12-19): `magpie.baseline.run_baseline` (reached from `ingest.run_ingest` for
+  `--role baseline`, local video files only) reuses `video.ingest_video` through its
+  `on_prepared` hook (one transcription), asks Claude once with
+  `prompts/baseline.md` for strict JSON, validates every claim's evidence in code, and
+  writes `<kb_dir>/baseline.md`. An existing page is refused unless `--force`, which
+  keeps a dated copy in `<kb_dir>/.backups/` first.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain

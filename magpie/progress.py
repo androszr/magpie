@@ -40,6 +40,9 @@ ERRORS = (
     "claude_failed",
     "invalid_claude_output",
     "kb_write_failed",
+    "baseline_exists",
+    "baseline_invalid",
+    "baseline_needs_video",
     "internal",
 )
 
@@ -52,9 +55,10 @@ class Result:
     kind: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
     error: Optional[str] = None
+    source_note_path: Optional[str] = None  # --role baseline only: the film's ordinary note
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        d = {
             "event": "result",
             "status": self.status,
             "note_path": self.note_path,
@@ -63,6 +67,9 @@ class Result:
             "warnings": list(self.warnings),
             "error": self.error,
         }
+        if self.source_note_path is not None:
+            d["source_note_path"] = self.source_note_path
+        return d
 
 
 class Emitter:

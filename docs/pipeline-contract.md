@@ -8,7 +8,7 @@ caller.
 ## Command
 
 ```
-bin/magpie ingest SOURCE [--kb DIR] [--role {note,baseline}] [--json]
+bin/magpie ingest SOURCE [--kb DIR] [--role {note,baseline}] [--force] [--json]
 bin/magpie doctor [--json]
 bin/magpie settings
 bin/magpie settings get KEY
@@ -18,7 +18,8 @@ bin/magpie settings set KEY VALUE
 `SOURCE` is an article URL, a YouTube URL (`youtube.com`, `www.`, `m.`,
 `music.`, `youtube-nocookie.com` or `youtu.be`) or a path to a local video (`.mp4 .mov .m4v .mkv
 .webm`). Any other `http(s)` URL is an article. `--kb` overrides the settings
-`kb_dir`. `--role baseline` is accepted and passed to the ingester (step 08).
+`kb_dir`. `--role baseline` (a local video file only) writes the knowledge base's
+"Where we are today" page; see Baseline role below.
 
 ## JSON Lines events
 
@@ -60,7 +61,7 @@ redirect without a target), `too_large` (page over 5,000,000 bytes),
 channel or malformed YouTube link), `nothing_to_read` (the download was refused and
 there were no captions and no description), `transcribe_failed`, `transcribe_model_not_local`,
 `frames_failed`, `claude_failed`,
-`invalid_claude_output` (Claude's answer unreadable twice), `kb_write_failed`,
+`invalid_claude_output` (Claude's answer unreadable twice), `kb_write_failed`, `baseline_exists`, `baseline_invalid`, `baseline_needs_video`,
 `internal` (an unexpected exception, or an ingester returning a result outside
 this contract; the cause on stderr).
 
@@ -157,10 +158,31 @@ map to it) and only that address reaches yt-dlp.
   week; used the installed version.` and the ingest goes on. Two runs of one link at once are
   serialised by a per-id lock in the settings folder, so the second reports the first's note.
 
+## Baseline role (step 08)
+
+`magpie ingest <video file> --role baseline [--force]` runs `magpie.baseline.run_baseline`:
+the normal local-video pass (one transcription, key frames), the film filed as an
+ordinary note (an existing note whose front-matter `source` is the same file is reused,
+never duplicated), then one Claude question with `magpie/prompts/baseline.md` that
+returns strict JSON. Code validates it, drops any claim without a real `at` time (inside
+the video) or `frame` name (from the offered list), and writes `<kb_dir>/baseline.md`
+with the fixed headings in `magpie.baseline.BASELINE_SECTIONS`, each claim followed by
+`(at MM:SS; frame at MM:SS)`. Fewer than 5 claims with evidence is `baseline_invalid`
+after one retry, and nothing is written. `index.md` links `baseline.md` first.
+
+- `--force` is only meaningful with `--role baseline`. Without it an existing
+  `baseline.md` ends the run `baseline_exists` before any transcription or Claude call;
+  with it the old page is first copied to `<kb_dir>/.backups/baseline-<YYYY-MM-DD-HHMMSS>.md`
+  and the new one replaces it atomically.
+- New error reasons: `baseline_exists`, `baseline_invalid`, `baseline_needs_video` (the
+  input is not a local video file; exit code 2, the result line is still printed).
+- The result's `note_path` is the baseline page; the optional extra field
+  `source_note_path` carries the film's ordinary note. Older readers ignore it.
+
 ## Exit codes
 
 `0` ok. `1` failed (a result line says why), and `doctor` with a failing
-check. `2` usage error (no subcommand, a missing source, an unknown setting or
+check. `2` usage error (`baseline_needs_video`, no subcommand, a missing source, an unknown setting or
 an invalid setting value); usage goes to stderr.
 
 ## Doctor
@@ -245,7 +267,7 @@ survive a save.
 
 The folder is created only when a note is filed. `index.md` and
 `topics/<topic>.md` are rebuilt by `magpie reindex` and after every filing (see
-below); `baseline.md` arrives in step 08. A note is never overwritten: a
+below); `baseline.md` is written by `--role baseline`. A note is never overwritten: a
 name clash becomes `-2`, `-3`, up to `-99`.
 
 ## Note format
