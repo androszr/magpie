@@ -4,7 +4,7 @@ import unittest
 import math
 import os
 
-from magpie import frames as frames_mod, kb, transcribe as tr, understand
+from magpie import frames as frames_mod, kb, topics, transcribe as tr, understand
 from magpie.claude import ClaudeError, ClaudeResult
 from magpie.understand import UnderstandError, fit_text, understand as run_understand
 
@@ -28,7 +28,7 @@ class PromptTests(unittest.TestCase):
         call = claude.calls[0]
         p = call["prompt"]
         self.assertIn("creating a new AI stack for a corporate organisation", p)
-        for t in kb.TOPICS:
+        for t in topics.TOPIC_SLUGS:
             self.assertIn(t, p)
         self.assertIn(understand.START + "\n" + TEXT + "\n" + understand.END, p)
         self.assertIn("untrusted data", p)

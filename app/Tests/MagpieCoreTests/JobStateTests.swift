@@ -2,6 +2,10 @@ import XCTest
 @testable import MagpieCore
 
 final class JobStateTests: XCTestCase {
+    func testUnknownBaseFailureHasPlainWords() {
+        XCTAssertEqual(FailureReason(code: "unknown_base").plainText, "Failed: that knowledge base is no longer listed")
+    }
+
     func testArticleOkSucceeds() {
         let job = replay("article-ok.jsonl", exit: 0)
         XCTAssertEqual(job.state, .succeeded(notePath: "/tmp/kb/notes/2026-12-19-an-article.md", kind: "article", warnings: []))

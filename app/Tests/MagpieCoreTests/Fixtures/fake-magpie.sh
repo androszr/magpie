@@ -7,7 +7,7 @@ fi
 mode="${FAKE_MAGPIE_MODE:-ok}"
 note="${FAKE_MAGPIE_NOTE:-/tmp/fake-note.md}"
 emit() { printf '{"event":"progress","stage":"%s","message":"%s"}\n' "$1" "$2"; }
-emit queued "Queued"
+emit queued "argv: $*"
 sleep 0.05
 case "$PATH" in *"/opt/homebrew/bin"*) has=yes ;; *) has=no ;; esac
 emit fetching "PATH contains /opt/homebrew/bin: $has"

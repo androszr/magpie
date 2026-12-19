@@ -13,7 +13,11 @@ enum AppContext {
         let command = AppContext.command
         Task.detached {
             let loaded = command.loadSettings()
-            await MainActor.run { store.applySettings(loaded) }
+            let bases = command.loadBases(kbDir: loaded.kbDir)
+            await MainActor.run {
+                store.applySettings(loaded)
+                store.applyBases(bases)
+            }
         }
         return store
     }()

@@ -10,8 +10,7 @@ The object has exactly these keys:
 - "title": string. A clear title for the video (the detected title below is a good start).
 - "summary": string. 3 to 6 sentences saying what the video is about, as far as the
   description and captions tell.
-- "why_it_matters": string. Why it matters for the mission above: the retail AI stack,
-  the move from a frontier model to open-source models, costs, automation, skills.
+- "why_it_matters": string. Why it matters for the mission above@@WHY_FOCUS@@.
 - "key_points": array of 3 to 10 short strings.
 - "topics": array of topic slugs chosen ONLY from this fixed list (use none that do not fit):
 @@TOPICS@@

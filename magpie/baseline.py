@@ -23,7 +23,7 @@ from magpie import video as video_mod
 from magpie.analytics import track
 from magpie.claude import ClaudeError, SubprocessClaude
 from magpie.progress import Result
-from magpie.topics import TOPIC_SLUGS
+from magpie import topics as topics_mod
 from magpie import toolpath
 from magpie import transcribe as tr
 from magpie import understand as understand_mod
@@ -86,7 +86,8 @@ def build_prompt(material: Material, mission_text: str, error: str = "") -> str:
         cut = transcript[:MAX_TRANSCRIPT_CHARS]
         transcript = cut[:cut.rfind("\n")] if "\n" in cut else cut
         note = "\n(transcript cut here: it was longer)"
-    topics = "\n".join("  - %s" % t for t in TOPIC_SLUGS)
+    slugs = topics_mod.active().slugs
+    topics = "\n".join("  - %s" % t for t in slugs)
     hours = material.duration >= 3600
     by_name = {e.frame: e for e in material.slides}
     frame_lines, size = [], 0
@@ -106,8 +107,9 @@ def build_prompt(material: Material, mission_text: str, error: str = "") -> str:
         size += len(line) + 1
         frame_lines.append(line)
     frames = "\n".join(frame_lines) or "  (no frames)"
-    out = (mission_text.rstrip() + "\n\nThe five topic slugs:\n" + topics + "\n\n"
-           + prompts.load("baseline.md").rstrip()
+    count = topics_mod.count_word(len(slugs))
+    out = (mission_text.rstrip() + "\n\nThe %s topic slugs:\n" % count + topics + "\n\n"
+           + prompts.load("baseline.md").replace("@@COUNT@@", count).rstrip()
            + "\n\nVideo length: %s\n\n%s\n%s\n\n"
            % (tr.fmt_time(material.duration, hours),
               "The key frames, each looked at and written down (file name, time, what is on it):"
@@ -204,8 +206,9 @@ def validate_baseline(obj: Dict[str, Any], material: Material):
     oq = obj.get("open_questions")
     questions = [_clean(q) for q in oq if isinstance(q, str) and _clean(q)] if isinstance(oq, list) else []
     topics: List[str] = []
+    allowed = topics_mod.active().slugs
     for t in obj.get("topics") if isinstance(obj.get("topics"), list) else []:
-        if t in TOPIC_SLUGS:
+        if t in allowed:
             if t not in topics:
                 topics.append(t)
         else:
@@ -359,7 +362,7 @@ def _run(path, kb_dir, force, emit, state, fail, finish, *, settings, runner, cl
         material = material_from_prepared(prepared)
         state["frames"] = len(material.frames)
         emit.progress("understanding", "writing the picture of where the team is today")
-        mission = prompts.load("mission.md")
+        mission = topics_mod.mission_for(topics_mod.active())
         error = ""
         for attempt in (0, 1):
             prompt = build_prompt(material, mission, error)

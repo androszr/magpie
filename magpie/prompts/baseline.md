@@ -28,7 +28,7 @@ Reply with ONE JSON object and nothing else: no prose, no Markdown fence. The sh
    "pain_points": [claim],
    "opportunities": [claim]},
  "open_questions": ["<what the video leaves unanswered that matters for the mission>"],
- "topics": ["<zero or more of the five topic slugs listed above>"]}
+ "topics": ["<zero or more of the @@COUNT@@ topic slugs listed above>"]}
 
 where each claim is {"text": "<the statement>", "evidence": [E, ...]} and each E is either
 {"at": "MM:SS"} (or "HH:MM:SS" for a long video), a time that appears in the transcript

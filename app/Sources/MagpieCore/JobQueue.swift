@@ -40,11 +40,12 @@ public struct JobQueue {
     /// Replace the list wholesale (a history load, a test setup).
     public mutating func replaceJobs(_ new: [Job]) { jobs = new }
 
-    public mutating func enqueue(input: String, kind: InputKind, now: Date) -> EnqueueOutcome {
-        if let same = jobs.first(where: { $0.input == input && ($0.state == .queued || $0.state == .running) }) {
+    /// A duplicate is the same input going into the same knowledge base while it waits or runs.
+    public mutating func enqueue(input: String, kind: InputKind, kbId: String? = nil, now: Date) -> EnqueueOutcome {
+        if let same = jobs.first(where: { $0.input == input && $0.kbId == kbId && ($0.state == .queued || $0.state == .running) }) {
             return EnqueueOutcome(job: nil, duplicate: true, duplicateOf: same.id, effects: [])
         }
-        let job = Job(input: input, inputKind: kind, createdAt: now)
+        let job = Job(input: input, inputKind: kind, createdAt: now, kbId: kbId)
         jobs.insert(job, at: 0)
         let effects = fill(now: now)
         trim()

@@ -13,10 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from magpie import kb_index
-from magpie.topics import TOPICS as TOPIC_LIST, TOPIC_SLUGS
-
-TOPICS = TOPIC_SLUGS
-TOPIC_NAMES = {t.slug: t.name for t in TOPIC_LIST}
+from magpie import topics as topics_mod
 
 KINDS = ("article", "video")
 MAX_SLUG = 60
@@ -81,8 +78,9 @@ class Note:
         if self.kind not in KINDS:
             raise ValueError("kind must be one of %s" % (KINDS,))
         seen = []
+        allowed = topics_mod.active().slugs
         for t in self.topics:
-            if t not in TOPICS:
+            if t not in allowed:
                 raise ValueError("unknown topic: %r" % (t,))
             if t not in seen:
                 seen.append(t)
@@ -169,7 +167,7 @@ def render_note(note: Note, stem: str = "") -> str:
         "",
         note.summary,
         "",
-        "## Why it matters for our AI stack",
+        "## Why it matters for our AI stack" if topics_mod.active().builtin else "## Why it matters",
         "",
         note.why_it_matters,
         "",

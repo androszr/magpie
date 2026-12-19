@@ -1,0 +1,9 @@
+{"current": "cooking", "bases": [
+  {"id": "ai-corporate", "name": "AI Corporate", "path": "/Users/me/Magpie/Knowledge", "about": "",
+   "topics": [{"slug": "automation", "name": "Automation", "description": "Automation first."}],
+   "builtin": true, "current": false, "exists": true},
+  {"id": "cooking", "name": "Cooking", "path": "/Users/me/Magpie/Cooking", "about": "Cooking at home",
+   "topics": [{"slug": "recipes", "name": "Recipes", "description": ""},
+              {"slug": "techniques", "name": "Techniques", "description": ""}],
+   "builtin": false, "current": true, "exists": false, "future_key": {"x": 1}}
+], "future_top": 3}

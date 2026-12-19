@@ -9,6 +9,7 @@ struct PopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var noKnowledgeBase = false
     @State private var terminalError: String?
+    @State private var baseError: String?
     @State private var rebuilding = RebuildController.shared.isBuilding
     @State private var dropTargeted = false
     @FocusState private var fieldFocused: Bool
@@ -26,7 +27,10 @@ struct PopoverView: View {
         .magpieGlass(in: Rectangle(), tint: Signal.glassTint, fallback: Signal.canvas)
         .environment(\.colorScheme, .dark)
         .background(WindowVisibility(
-            onShown: { store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true },
+            onShown: {
+                store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true
+                BaseActions.reload(store, AppContext.command)
+            },
             onHidden: { store.panelHidden() }
         ))
         .onAppear { store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true }
@@ -43,9 +47,48 @@ struct PopoverView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Signal.accent)
             Text("Magpie").font(Signal.prose(16, weight: .bold)).foregroundStyle(Signal.text)
+            baseMenu
             Spacer()
             statusPill
         }
+    }
+
+    /// Which knowledge base new links go into, and the switch between them.
+    private var baseMenu: some View {
+        Menu {
+            ForEach(store.bases.bases) { base in
+                Button {
+                    baseError = nil
+                    BaseActions.use(base.id, surface: "popover", store: store, command: AppContext.command) {
+                        baseError = "Could not switch the knowledge base: \($0)"
+                    }
+                } label: {
+                    if base.id == store.bases.current {
+                        Label(base.name, systemImage: "checkmark")
+                    } else {
+                        Text(base.name)
+                    }
+                }
+            }
+            Divider()
+            Button("Manage\u{2026}") { show("settings") }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "tray.full").font(.system(size: 10, weight: .semibold))
+                Text(store.bases.currentBase.name)
+                    .font(Signal.prose(11, weight: .semibold))
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: 140, alignment: .leading)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(Signal.text)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help("New links go into this knowledge base")
     }
 
     private var statusPill: some View {
@@ -175,6 +218,9 @@ struct PopoverView: View {
             if let terminalError {
                 Text(terminalError).font(Signal.prose(11)).foregroundStyle(Signal.attention)
             }
+            if let baseError {
+                Text(baseError).font(Signal.prose(11)).foregroundStyle(Signal.attention)
+            }
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
             HStack(spacing: 6) {
                 GlassChipButton(icon: "books.vertical", title: "Library…", help: "Library (\u{2318}L)") { show("library") }
@@ -252,6 +298,9 @@ private struct StageCard: View {
                             .foregroundStyle(Signal.muted)
                             .lineLimit(1).truncationMode(.middle)
                     }
+                    if let base = store.baseCaption(for: job) {
+                        Text(base).font(Signal.prose(10, weight: .medium)).foregroundStyle(Signal.subtle).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: Signal.Space.xs)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -320,6 +369,9 @@ private struct JobRow: View {
                     .lineLimit(2).truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
                 statusLine
+                if let base = store.baseCaption(for: job) {
+                    Text(base).font(Signal.prose(10, weight: .medium)).foregroundStyle(Signal.subtle).lineLimit(1)
+                }
             }
             Spacer(minLength: Signal.Space.xs)
             actions

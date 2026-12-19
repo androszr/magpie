@@ -18,7 +18,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
 
 from magpie.analytics import track
-from magpie.topics import BY_SLUG, TOPIC_SLUGS, TOPICS
+from magpie import topics as topics_mod
 
 INDEX_LATEST = 20
 SUMMARY_MAX = 200
@@ -31,6 +31,14 @@ INDEX_MISSION = (
     "Raise the capabilities of technical and business staff alike.\n"
     "Automation first: AI only where plain automation cannot do the job."
 )
+
+
+def index_mission() -> str:
+    """The front page's purpose paragraph: AI Corporate's fixed text, else the base's about."""
+    p = topics_mod.active()
+    if p.builtin:
+        return INDEX_MISSION
+    return " ".join(p.about.split()) or "Notes about %s." % p.name
 
 _TAIL = " — Magpie rewrites this block; write your own text above or below it -->"
 _LEGACY_TOPICS_LINE = re.compile(r"^\*\*Topics:\*\* (\[[^\]]*\]\(\.\./topics/[a-z0-9-]+\.md\)(, )?)+\s*$")
@@ -175,8 +183,9 @@ def read_note(path) -> NoteMeta:
     raw = fm.get("topics")
     if isinstance(raw, str):
         raw = [raw]
+    allowed = topics_mod.active().slugs
     for t in raw if isinstance(raw, list) else []:
-        if t in TOPIC_SLUGS:
+        if t in allowed:
             if t not in topics:
                 topics.append(t)
         else:
@@ -266,8 +275,8 @@ def render_index(notes: List[NoteMeta], baseline_exists: bool, entities_exist: b
     out = ["## Where we are today", ""]
     out.append("- [Where we are today](baseline.md)" if baseline_exists
                else "- Where we are today — *not yet written*")
-    out += ["", "## What this knowledge base is for", "", INDEX_MISSION, "", "## Topics", ""]
-    for t in TOPICS:
+    out += ["", "## What this knowledge base is for", "", index_mission(), "", "## Topics", ""]
+    for t in topics_mod.active().topics:
         count = sum(1 for n in notes if t.slug in n.topics)
         out.append("- %s — %d note%s" % (_link(t.name, "topics/%s.md" % t.slug), count,
                                          "" if count == 1 else "s"))
@@ -293,7 +302,7 @@ def render_topic(topic, notes: List[NoteMeta]) -> str:
 
 
 def render_note_topics_block(topics) -> str:
-    wanted = [t for t in TOPICS if t.slug in set(topics)]
+    wanted = [t for t in topics_mod.active().topics if t.slug in set(topics)]
     out = ["## Topics", ""]
     if wanted:
         out += ["- [%s](../topics/%s.md)" % (t.name, t.slug) for t in wanted]
@@ -563,7 +572,7 @@ def rebuild(kb_dir, full: bool = False) -> RebuildReport:
         for n in notes:
             _put_block(kb / n.rel_path, render_note_topics_block(n.topics), "topics",
                        n.title, n.rel_path, changed, warnings)
-        for t in TOPICS:
+        for t in topics_mod.active().topics:
             _put_block(kb / "topics" / ("%s.md" % t.slug), render_topic(t, notes),
                        "generated", t.name, "topics/%s.md" % t.slug, changed, warnings)
         index_info = _refresh_index(kb, notes, full, changed, warnings)
@@ -615,7 +624,7 @@ def run_reindex(kb_dir, trigger: str, as_json: bool, stdout, stderr, full: bool 
                                  "warnings": report.warnings, "index": report.index}, ensure_ascii=False) + "\n")
     elif stdout is not None:
         stdout.write("Rebuilt index and %d topic pages from %d notes (%d files changed)\n"
-                     % (len(TOPICS), report.notes, len(report.changed)))
+                     % (len(topics_mod.active().topics), report.notes, len(report.changed)))
     for w in report.warnings:
         stderr.write("warning: %s\n" % w)
     return 0

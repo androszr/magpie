@@ -8,17 +8,19 @@ caller.
 ## Command
 
 ```
-bin/magpie ingest SOURCE [--kb DIR] [--role {note,baseline}] [--force] [--json]
+bin/magpie ingest SOURCE [--kb DIR | --base NAME_OR_ID] [--role {note,baseline}] [--force] [--json]
 bin/magpie doctor [--json]
 bin/magpie settings
 bin/magpie settings get KEY
 bin/magpie settings set KEY VALUE
+bin/magpie kb list|add|rename|edit|remove|use ...   (see Knowledge bases)
 ```
 
 `SOURCE` is an article URL, a YouTube URL (`youtube.com`, `www.`, `m.`,
 `music.`, `youtube-nocookie.com` or `youtu.be`) or a path to a local video (`.mp4 .mov .m4v .mkv
-.webm`). Any other `http(s)` URL is an article. `--kb` overrides the settings
-`kb_dir`. `--role baseline` (a local video file only) writes the knowledge base's
+.webm`). Any other `http(s)` URL is an article. `--base` files into a listed knowledge
+base and `--kb` into a raw folder (see Knowledge bases); neither means the current knowledge
+base, which is AI Corporate (`kb_dir`) until another is chosen. `--role baseline` (a local video file only) writes the knowledge base's
 "Where we are today" page; see Baseline role below.
 
 ## JSON Lines events
@@ -54,6 +56,10 @@ otherwise one of the error reasons below. `kind` is `article`, `video` or
 
 ## Error reasons
 
+`unknown_base`: `--base` named no listed knowledge base (also a queued job whose knowledge
+base was unlisted while it waited). `magpie ingest` writes the result line `status: "failed"`,
+`error: "unknown_base"` and exits 1, filing nothing anywhere else.
+
 `cancelled` (step 10): `magpie ingest` received SIGTERM. Under `--json` the result line is
 `status: "failed"`, `error: "cancelled"`, exit 1, no note written, the work folder removed.
 With `--json` the process leads its own process group so the app can signal the whole run.
@@ -74,13 +80,13 @@ there were no captions and no description), `transcribe_failed`, `transcribe_mod
 `frames_failed`, `claude_failed`,
 `invalid_claude_output` (Claude's answer unreadable twice), `kb_write_failed`, `baseline_exists`, `baseline_invalid`, `baseline_needs_video`,
 `internal` (an unexpected exception, or an ingester returning a result outside
-this contract; the cause on stderr).
+this contract; the cause on stderr), `unknown_base` (above).
 
 ## Warnings
 
 Result `warnings` are codes: `extractor_missing` and `extractor_failed` (the
 article text came from the built-in fallback), `text_truncated`,
-`claude_retried`, `topic_dropped` (a topic outside the five was ignored),
+`claude_retried`, `topic_dropped` (a topic outside the knowledge base's own list was ignored),
 `no_topics` (filed with none), `baseline_relation_dropped` (the assistant's relation to
 "Where we are today" was not one of the five words, or no such page exists),
 `enrichment_dropped` (the extra facts could not be read; the note is filed without
@@ -300,7 +306,83 @@ other than `true`/`false`, a relative `kb_dir`) writes one `error:` line to stde
 leaving the file unchanged. A file that is not valid JSON is moved aside to `.bak` before a
 `set` writes. The menu-bar app never opens the file; it only runs these commands.
 
+Two more keys sit outside the table on purpose, `knowledge_bases` and `current_kb`: they are
+owned by `magpie kb` (see Knowledge bases), `settings set` refuses them as unknown, and an
+older build keeps them untouched when it saves. `settings get --json` shows them as stored.
+
+## Knowledge bases
+
+Magpie keeps several knowledge bases side by side, each with a name, its own folder, a
+sentence on what it is about and its own topics. `magpie.bases` is the one owner.
+
+- **AI Corporate** (id `ai-corporate`) is built in and never stored: its folder is always
+  `kb_dir`, its purpose is `magpie/prompts/mission.md` and its topics the five fixed ones, so
+  its prompts are byte-identical to the ones before knowledge bases existed. An entry with its
+  id in `knowledge_bases` may only carry a new `name`; its other fields are ignored.
+- **`knowledge_bases`**: a list of `{"id", "name", "path", "about", "topics": [{"slug", "name",
+  "description"}]}`. Read per entry: `id` matches `^[a-z0-9][a-z0-9-]{0,39}$`, `name` is 1 to
+  60 characters with no control character, `path` is absolute after `~` expansion, `about` is
+  at most 600 characters (default `""`), `topics` holds 1 to 12 unique slugs matching
+  `^[a-z0-9][a-z0-9-]{0,47}$` (absent: one topic `general` / "General"). A bad entry is skipped
+  with a warning naming its position; a repeated id keeps the first.
+- **`current_kb`**: the id used when a command names no knowledge base. Absent means AI
+  Corporate; an id that is not listed means AI Corporate with the warning `current knowledge
+  base not found; using AI Corporate`.
+- Reading never writes. Every change is an atomic rewrite that keeps every other key, and
+  `kb_dir` is changed only by re-pointing AI Corporate. After a downgrade an older build sees
+  `kb_dir` only and files everything into AI Corporate.
+
+Commands (each `--json` prints the changed knowledge base as one object; a refusal writes
+`error: <text> (<reason>)` to stderr and exits 2):
+
+```
+bin/magpie kb list [--json]
+bin/magpie kb add NAME [--path DIR] [--about TEXT] [--topic NAME]... [--json]
+bin/magpie kb rename NAME_OR_ID NEW_NAME [--json]
+bin/magpie kb edit NAME_OR_ID [--about TEXT] [--topic NAME]... [--path DIR] [--json]
+bin/magpie kb remove NAME_OR_ID [--json]
+bin/magpie kb use NAME_OR_ID [--json]
+```
+
+`kb list --json` prints `{"current": id, "bases": [{"id", "name", "path", "about", "topics":
+[{"slug", "name", "description"}], "builtin": bool, "current": bool, "exists": bool}]}`, AI
+Corporate first; the human form is one line per knowledge base, `*` on the current one.
+`add` derives the id from the name (Polish letters folded, then hyphens; `-2`, `-3`... on a
+clash; a name with no Latin letter or digit gets `kb-<8 hex>`) and each topic's slug from its
+name the same way (`topic-<8 hex>`); no `--topic` means `general`. A name may not equal
+another knowledge base's name or id, ignoring case. The default folder
+sits beside AI Corporate's (`<parent of kb_dir>/<NAME>`, `/` and `:` made `-`); an existing
+folder is adopted as it is, otherwise it is created. `edit --topic` replaces the whole list and
+never rewrites a note: notes keep their front-matter topics, topic pages follow the new list.
+`edit ai-corporate --path DIR` sets `kb_dir`; its `--about` and `--topic` are refused. `remove`
+only unlists: the folder, its notes and its search index stay on disk; removing the current
+knowledge base makes AI Corporate current. Refusal reasons: `unknown_base`, `builtin_base`
+(AI Corporate cannot be unlisted or given a purpose or topics), `name_taken` (names are unique
+ignoring case, or another's id), `bad_name`, `bad_about`, `bad_path` (not absolute after `~`
+expansion, a control character, a file, an `.app` or `.bundle`, a folder that cannot be made,
+or the home folder, Magpie's settings folder or its index folder or a folder containing one),
+`path_overlaps` (the folder is, sits inside or contains another knowledge base's folder,
+symlinks resolved and case ignored), `bad_topics`. Every check runs against the file as it is
+read for the write. `settings set kb_dir` gets the same folder checks. An `edit` that changes an
+added base's topics or folder rebuilds its pages and index under the new topics at once.
+About and topic text never carries a prompt marker (`<<<...START>>>` / `END`) into a prompt.
+
+Every knowledge-base command (`ingest`, `reindex`, `search`, `related`, `list`, `facets`,
+`ask`, `digest`, `open`, `terminal`) takes `--base NAME_OR_ID` (an id exactly, else a name
+ignoring case) and reads that knowledge base with its own purpose and topics. `--kb DIR` keeps
+meaning a raw folder: the profile of the listed knowledge base with that folder, else AI
+Corporate's. `--kb` with `--base` exits 2. An unknown `--base` exits 2 with `error: no knowledge
+base named X (unknown_base)` (ingest: the result line above, exit 1). Without either, the
+current knowledge base is used, so callers that name none (Dark Army's `ask --json -- Q`)
+keep working. `digest --topic` must be one of the knowledge base's topic slugs (else exit 2).
+Each knowledge base has its own search index (the index is keyed by the folder) and, for
+`magpie terminal`, its own workspace: `<settings folder>/terminal` for AI Corporate,
+`terminal-<id>` for the others, whose skill searches with `--base <id>`.
+
 ## Knowledge base layout
+
+Every knowledge base's folder has this layout (AI Corporate's is `kb_dir`); its topic pages
+are its own topics.
 
 ```
 <kb_dir>/
@@ -318,11 +400,12 @@ name clash becomes `-2`, `-3`, up to `-99`.
 Front matter between `---` lines with `title`, `source`, `kind`, `ingested`
 (ISO date) and `topics: [...]`; every string is a JSON double-quoted scalar.
 Then `# <title>`, then the sections `## Summary`,
-`## Why it matters for our AI stack`, `## Key points`, then — when the
+`## Why it matters for our AI stack` (`## Why it matters` in a knowledge base other than AI Corporate), `## Key points`, then — when the
 understanding gave them — `## In detail` (one `### <heading>` per part of the
 item, in its order), `## What we could try` and `## Caveats`, then (videos)
 `## What the video shows`, then `## Source details`, in that order, and last the generated `magpie:topics` block (a `## Topics` list of
-relative links to the topic pages). The five fixed topics:
+relative links to the topic pages). AI Corporate's five fixed topics (another knowledge base
+has its own, see Knowledge bases):
 `models-and-open-source-migration`, `costs-and-invoices`, `automation`,
 `skills-technical`, `skills-business`.
 
@@ -356,7 +439,7 @@ and reported as warning `markers_broken:<path>`. The summary on a page is the
 front-matter `summary` key, else the first line of `## Summary` (200
 characters at most). The index lists the latest 20 notes.
 
-`magpie reindex [--kb DIR] [--json]` rebuilds `index.md`, the five topic pages
+`magpie reindex [--kb DIR | --base NAME_OR_ID] [--json]` rebuilds `index.md`, the knowledge base's topic pages
 and every note's topics block. Human form: `Rebuilt index and 5 topic pages
 from N notes (M files changed)`. `--json`: `{"notes": N, "changed": [...],
 "warnings": [...]}`. Exit 0; 1 with `{"error": "lock_timeout"|"write_error"}`.
@@ -461,7 +544,9 @@ prompt on stdin. The child environment drops `ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and
 `CLAUDE_CODE_USE_VERTEX`.
 Claude returns its understanding as JSON; the code writes the files.
-The mission prompt is `magpie/prompts/mission.md`.
+The mission prompt is `magpie/prompts/mission.md` for AI Corporate; an added knowledge base's
+is built from its about sentence and topics (`magpie.topics.build_mission`), and the AI-stack
+focus of the "why it matters" line (`@@WHY_FOCUS@@`) is left out for it.
 
 ## Changing this contract
 

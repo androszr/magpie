@@ -17,14 +17,15 @@ final class PipelineRunnerTests: XCTestCase {
         return dest.path
     }
 
-    private func run(mode: String, input: String = "https://example.com/a", timeout: TimeInterval = 10) throws -> (Job, Box) {
+    private func run(mode: String, input: String = "https://example.com/a", base: String? = nil,
+                     timeout: TimeInterval = 10) throws -> (Job, Box) {
         let script = try makeScript()
         let runner = ProcessPipelineRunner(environment: [
             "MAGPIE_BIN": script, "FAKE_MAGPIE_MODE": mode, "FAKE_MAGPIE_NOTE": "/kb/notes/fake.md", "PATH": "/usr/bin:/bin",
         ])
         let box = Box()
         let done = expectation(description: "exit")
-        _ = try runner.launch(input: input, onEvent: { box.add($0) }, onExit: { code, sig, tail in
+        _ = try runner.launch(input: input, base: base, onEvent: { box.add($0) }, onExit: { code, sig, tail in
             box.lock.lock(); box.exit = (code, sig, tail); box.lock.unlock()
             done.fulfill()
         })
@@ -43,6 +44,19 @@ final class PipelineRunnerTests: XCTestCase {
         let messages = box.events.compactMap { e -> String? in if case .progress(_, let m) = e { return m } else { return nil } }
         XCTAssertTrue(messages.contains(where: { $0.contains("/opt/homebrew/bin: yes") }), "\(messages)")
         XCTAssertTrue(box.exit!.2.contains("junk on stderr"))
+    }
+
+    func testKnowledgeBaseIsPassedOnlyWhenGiven() throws {
+        func argv(_ box: Box) -> String? {
+            box.events.compactMap { e -> String? in
+                if case .progress(_, let m) = e, m.hasPrefix("argv: ") { return String(m.dropFirst(6)) } else { return nil }
+            }.first
+        }
+        let (_, with) = try run(mode: "ok", base: "cooking")
+        XCTAssertEqual(argv(with), "ingest https://example.com/a --json --base=cooking")
+        let (_, without) = try run(mode: "ok")
+        XCTAssertEqual(argv(without), "ingest https://example.com/a --json")
+        XCTAssertEqual(ingestArguments(input: "x", base: nil), ["ingest", "x", "--json"])
     }
 
     func testFailRunShowsReason() throws {

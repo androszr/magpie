@@ -16,7 +16,7 @@ This file is project-owned.
 | Field | Value |
 |---|---|
 | `src_dir` | `magpie/` |
-| Framework | stdlib-only Python 3.9 pipeline (`magpie/`, run as `bin/magpie`) on macOS; a SwiftUI menu-bar app under `app/` arrives in step 09 |
+| Framework | stdlib-only Python 3.9 pipeline (`magpie/`, run as `bin/magpie`) on macOS, and the SwiftUI menu-bar app under `app/` |
 | Package manager | none: system Python 3.9, stdlib only; free local tools via Homebrew (`scripts/bootstrap.sh`, step 02) |
 | `pipeline_test_gate` | `python3 -m unittest discover -s tests -t .` |
 | `app_build_gate` | `swift build --package-path app` |
@@ -43,7 +43,7 @@ spawned on judgment when the diff touches its domain through other files.
 | Agent | Fires when a changed path matches |
 |---|---|
 | `magpie-app-reviewer` | `^app/|Package\.(swift|resolved)$|\.entitlements$|Info[A-Za-z-]*\.plist$|MenuBarExtra|LaunchAgent` |
-| `magpie-integration-reviewer` | `^bin/|^scripts/|^\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb)\.py$|^docs/(context|pipeline-contract)\.md$|^analytics/` |
+| `magpie-integration-reviewer` | `^bin/|^scripts/|^\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb|bases)\.py$|^docs/(context|pipeline-contract)\.md$|^analytics/` |
 | `magpie-security-reviewer` | `^magpie/(claude|tools|analytics|settings|ask)\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\.entitlements$` |
 
 ## Architecture
@@ -177,7 +177,25 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   issued, then code writes the links. `--save` files a page under `answers/`, which is never a source.
   Stopwords (English and Polish) are in `magpie.stopwords`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
-- `magpie/prompts/mission.md`: the charter's mission and the five topics.
+- `magpie/prompts/mission.md`: the charter's mission and the five topics (AI Corporate's).
+- Knowledge bases (plan `plans/2026-12-19-topic-knowledge-bases.md`, 2026-12-19): `magpie.bases`
+  is the one owner of the settings keys `knowledge_bases` and `current_kb` (outside `DEFAULTS`, so
+  an older build keeps them and `settings set` refuses them); writes go through
+  `settings.update_raw`, reads never write. "AI Corporate" (id `ai-corporate`) is virtual: its
+  folder is always `kb_dir`, its purpose `prompts/mission.md`, its topics `topics.TOPICS`; an entry
+  with its id only renames it. `magpie.topics.Profile` (id, name, mission, topics, about) is what a
+  knowledge base reads with; `topics.use()` sets the active one once per command (`cli._resolve`,
+  restored when `cli.main` returns), and every reader (`kb.Note`, `kb_index`, `kb_db`, `understand`,
+  `baseline`, `youtube_ingest`, `ask`, `terminal`, facets) asks `topics.active()`. An added base's
+  mission is built by `topics.build_mission`; AI Corporate's prompts are pinned byte for byte by
+  `tests/fixtures/prompts/ai-corporate-*.txt`, and the AI-stack-only phrases sit behind
+  `@@WHY_FOCUS@@` / `@@COUNT@@`. `--base NAME_OR_ID` on the ten knowledge-base commands, `--kb DIR`
+  still a raw folder; `magpie kb list|add|rename|edit|remove|use`; `remove` only unlists. The
+  search index and the terminal workspace are per knowledge base. In the app, `KnowledgeBaseList`
+  (from `kb list --json`) lives on `JobsStore.bases`; a queued `Job` carries `kbId` (passed as
+  `--base`); the popover header's menu, Settings' "Knowledge bases" section
+  (`KnowledgeBaseSheet`) and the Library toolbar picker all switch the one current base through
+  `magpie kb use`, and `LibraryStore.configure(base:)` names it on every command.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain
   `MagpieApp` (SwiftUI `MenuBarExtra`, `.window` style) → `PopoverView` →
   `JobsStore` → `ProcessPipelineRunner` → `bin/magpie ingest <input> --json`.

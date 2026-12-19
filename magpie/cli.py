@@ -1,4 +1,5 @@
-"""The one command: ingest | doctor | settings | reindex | search | open | terminal."""
+"""The one command: ingest | doctor | settings | kb | reindex | search | related | list | facets | ask |
+digest | open | terminal."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 
+from magpie import bases as bases_mod
 from magpie import doctor as doctor_mod
 from magpie import ingest as ingest_mod
 from magpie import settings as settings_mod
@@ -19,6 +21,7 @@ from magpie import kb_index
 from magpie import search as search_mod
 from magpie import terminal as terminal_mod
 from magpie import toolpath
+from magpie import topics as topics_mod
 from magpie import tools as tools_mod
 from magpie.analytics import track
 from magpie.progress import Emitter, Result
@@ -37,7 +40,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,related,list,facets,ask,digest,open,terminal}")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,kb,reindex,search,related,list,facets,ask,digest,open,terminal}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -58,6 +61,33 @@ def build_parser(stdout, stderr):
     setp = st_sub.add_parser("set")
     setp.add_argument("key")
     setp.add_argument("value")
+
+    kbp = sub.add_parser("kb", help="list, add, rename, edit, unlist or choose knowledge bases")
+    kb_sub = kbp.add_subparsers(dest="action", metavar="{list,add,rename,edit,remove,use}")
+    kb_list = kb_sub.add_parser("list", help="every knowledge base, the current one marked")
+    kb_list.add_argument("--json", action="store_true")
+    kb_add = kb_sub.add_parser("add", help="add a knowledge base")
+    kb_add.add_argument("name")
+    kb_add.add_argument("--path", default=None, help="its folder (default: beside AI Corporate's)")
+    kb_add.add_argument("--about", default="", help="one sentence on what it is about")
+    kb_add.add_argument("--topic", action="append", default=[], help="a topic name (repeat, 1 to 12)")
+    kb_add.add_argument("--json", action="store_true")
+    kb_ren = kb_sub.add_parser("rename", help="change a knowledge base's name (its folder stays)")
+    kb_ren.add_argument("base")
+    kb_ren.add_argument("name")
+    kb_ren.add_argument("--json", action="store_true")
+    kb_edit = kb_sub.add_parser("edit", help="change what a knowledge base is about, its topics or its folder")
+    kb_edit.add_argument("base")
+    kb_edit.add_argument("--about", default=None)
+    kb_edit.add_argument("--topic", action="append", default=None, help="a topic name (repeat; replaces the list)")
+    kb_edit.add_argument("--path", default=None)
+    kb_edit.add_argument("--json", action="store_true")
+    kb_rm = kb_sub.add_parser("remove", help="unlist a knowledge base (its folder and notes stay)")
+    kb_rm.add_argument("base")
+    kb_rm.add_argument("--json", action="store_true")
+    kb_use = kb_sub.add_parser("use", help="make a knowledge base the current one")
+    kb_use.add_argument("base")
+    kb_use.add_argument("--json", action="store_true")
 
     rei = sub.add_parser("reindex", help="rebuild the front page and topic pages")
     rei.add_argument("--kb", default=None, help="knowledge-base folder")
@@ -120,7 +150,11 @@ def build_parser(stdout, stderr):
     ter = sub.add_parser("terminal", help="open Terminal on a Claude session that can read the knowledge base")
     ter.add_argument("--kb", default=None, help="knowledge-base folder")
 
-    for sp in [ing, doc, st, get, setp, rei, sea, rel, lst, fac, opn, ter]:
+    for sp in [ing, rei, sea, rel, lst, fac, ask, dig, opn, ter]:
+        sp.add_argument("--base", default=None, metavar="NAME_OR_ID",
+                        help="the knowledge base to use, by id or name (default: the current one)")
+    for sp in [ing, doc, st, get, setp, kbp, kb_list, kb_add, kb_ren, kb_edit, kb_rm, kb_use,
+               rei, sea, rel, lst, fac, ask, dig, opn, ter]:
         sp._stderr = stderr
     return p
 
@@ -157,13 +191,60 @@ def _install_cancel_handler():
     return restore
 
 
-def _cmd_ingest(args, stdout, stderr) -> int:
+class UnknownBase(Exception):
+    """`--base` named no listed knowledge base."""
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.name = name
+
+
+class BothGiven(Exception):
+    """`--kb DIR` and `--base NAME` together: a usage error."""
+
+
+def _resolve(args):
+    """(knowledge-base folder, its base or None, settings, warnings); makes its profile active.
+
+    `--base` names a listed knowledge base; `--kb DIR` is a raw folder, read with its listed
+    base's profile when it is one's folder, else AI Corporate's; neither means the current one.
+    """
     settings, warnings = settings_mod.load()
-    kb_dir = args.kb if args.kb else str(settings_mod.kb_dir(settings))
+    found, current, base_warnings = bases_mod.load(settings)
+    kb = getattr(args, "kb", None)
+    name = getattr(args, "base", None)
+    if kb and name:
+        raise BothGiven()
+    if name:
+        base = bases_mod.find(found, name)
+        if base is None:
+            raise UnknownBase(name)
+        kb_dir = base.path
+    elif kb:
+        base = bases_mod.for_folder(found, kb)
+        kb_dir = kb
+    else:
+        base = bases_mod.find(found, current) or found[0]
+        kb_dir = base.path
+    topics_mod.use(bases_mod.profile(base) if base is not None else topics_mod.builtin_profile())
+    return kb_dir, base, settings, list(warnings) + list(base_warnings)
+
+
+def _cmd_ingest(args, stdout, stderr) -> int:
     emitter = Emitter(args.json, stdout, stderr)
     started = time.time()
     kind, _ = ingest_mod.classify_source(args.source)
     track("ingest_started", {"kind": kind or "unknown", "role": args.role, "json": bool(args.json)})
+    try:
+        kb_dir, _, settings, warnings = _resolve(args)
+    except UnknownBase:
+        result = Result("failed", kind=kind, error="unknown_base")
+        emitter.result(result)
+        track("ingest_finished", {
+            "kind": result.kind or "unknown", "status": result.status, "error": result.error,
+            "duration_ms": int((time.time() - started) * 1000), "warnings_count": 0,
+            "base_builtin": False})
+        return 1
     restore = _install_cancel_handler()
     try:
         if args.role == "baseline":
@@ -183,6 +264,7 @@ def _cmd_ingest(args, stdout, stderr) -> int:
         "error": result.error,
         "duration_ms": int((time.time() - started) * 1000),
         "warnings_count": len(result.warnings),
+        "base_builtin": topics_mod.active().builtin,
     })
     if result.error == "baseline_needs_video":
         return 2
@@ -227,13 +309,17 @@ def _cmd_fetch_video(args, stdout, stderr) -> int:
     return 1 if result.status == "failed" else 0
 
 
-def _kb_arg(args) -> str:
-    settings, _ = settings_mod.load()
-    return args.kb if args.kb else str(settings_mod.kb_dir(settings))
+def _kb_arg(args, stderr=None) -> str:
+    """The folder a knowledge-base command works on (see `_resolve`); its warnings go to stderr."""
+    kb_dir, _, _, warnings = _resolve(args)
+    if stderr is not None:
+        for w in warnings:
+            stderr.write("warning: %s\n" % w)
+    return kb_dir
 
 
 def _cmd_reindex(args, stdout, stderr) -> int:
-    return kb_index.run_reindex(_kb_arg(args), "command", args.json, stdout, stderr,
+    return kb_index.run_reindex(_kb_arg(args, stderr), "command", args.json, stdout, stderr,
                                 full=bool(args.full))
 
 
@@ -259,7 +345,7 @@ def _cmd_search(args, stdout, stderr) -> int:
     if filters is None:
         stderr.write("error: --since must look like 2026-01-31\n")
         return 2
-    report = search_mod.find(_kb_arg(args), args.terms, filters, args.limit)
+    report = search_mod.find(_kb_arg(args, stderr), args.terms, filters, args.limit)
     hits = report.hits
     track("kb_searched", {"terms_count": len(" ".join(args.terms).split()),
                           "results_count": len(hits), "json": bool(args.json),
@@ -307,7 +393,7 @@ def _cmd_ask(args, stdout, stderr) -> int:
     if not question:
         stderr.write("usage: magpie ask <question...> [--kb DIR] [--save] [--json]\n")
         return 2
-    o = ask_mod.ask(_kb_arg(args), question, save=args.save, as_json=args.json)
+    o = ask_mod.ask(_kb_arg(args, stderr), question, save=args.save, as_json=args.json)
     return _print_outcome(o, args, stdout, stderr)
 
 
@@ -323,7 +409,12 @@ def _cmd_digest(args, stdout, stderr) -> int:
     if args.since and _filters(args) is None:
         stderr.write("error: --since must look like 2026-01-31\n")
         return 2
-    o = ask_mod.digest(_kb_arg(args), topic=args.topic, since=args.since, baseline=args.baseline,
+    kb_dir = _kb_arg(args, stderr)
+    if args.topic and args.topic not in topics_mod.active().slugs:
+        stderr.write("error: this knowledge base has no topic %s (its topics: %s)\n"
+                     % (args.topic, ", ".join(topics_mod.active().slugs)))
+        return 2
+    o = ask_mod.digest(kb_dir, topic=args.topic, since=args.since, baseline=args.baseline,
                        disagreements=args.disagreements, save=args.save, as_json=args.json)
     return _print_outcome(o, args, stdout, stderr)
 
@@ -331,7 +422,7 @@ def _cmd_digest(args, stdout, stderr) -> int:
 def _cmd_related(args, stdout, stderr) -> int:
     from pathlib import Path
     from magpie import related as related_mod
-    kb = Path(_kb_arg(args))
+    kb = Path(_kb_arg(args, stderr))
     given = Path(args.note).expanduser()
     if given.is_file():
         note = given.resolve()
@@ -388,7 +479,7 @@ def _cmd_list(args, stdout, stderr) -> int:
     if filters is None:
         stderr.write("error: --since must look like 2026-01-31\n")
         return 2
-    kb = Path(_kb_arg(args))
+    kb = Path(_kb_arg(args, stderr))
     backend, metas = search_mod.library(kb)
     metas = [m for m in metas if m.kind != "baseline" and search_mod.matches(m, filters)]
     page = metas[max(args.offset, 0):max(args.offset, 0) + max(args.limit, 0)]
@@ -430,9 +521,8 @@ def _count_values(values, label="value"):
 
 
 def facets_of(metas):
-    from magpie.topics import TOPICS
     topics = [{"slug": t.slug, "name": t.name, "count": sum(1 for m in metas if t.slug in m.topics)}
-              for t in TOPICS]
+              for t in topics_mod.active().topics]
     topics.sort(key=lambda r: (-r["count"], r["name"]))
     return {"notes": len(metas), "topics": topics,
             "kinds": _count_values([m.kind for m in metas]),
@@ -446,7 +536,7 @@ def facets_of(metas):
 
 
 def _cmd_facets(args, stdout, stderr) -> int:
-    backend, metas = search_mod.library(_kb_arg(args))
+    backend, metas = search_mod.library(_kb_arg(args, stderr))
     metas = [m for m in metas if m.kind != "baseline"]
     out = facets_of(metas)
     track("kb_browsed", {"view": "facets", "filters_count": 0, "backend": backend})
@@ -464,7 +554,7 @@ def _cmd_facets(args, stdout, stderr) -> int:
 
 
 def _cmd_open(args, stdout, stderr) -> int:
-    kb_dir = _kb_arg(args)
+    kb_dir = _kb_arg(args, stderr)
     from pathlib import Path
     Path(kb_dir).mkdir(parents=True, exist_ok=True)
     if not (Path(kb_dir) / "index.md").is_file():
@@ -483,7 +573,9 @@ def _cmd_open(args, stdout, stderr) -> int:
 
 def _cmd_terminal(args, stdout, stderr) -> int:
     from pathlib import Path
-    kb_dir = _kb_arg(args)
+    kb_dir, base, _, warnings = _resolve(args)
+    for w in warnings:
+        stderr.write("warning: %s\n" % w)
     claude = toolpath.find_tool("claude")
     if not claude:
         track("kb_terminal_opened", {"outcome": "claude_missing"})
@@ -492,7 +584,8 @@ def _cmd_terminal(args, stdout, stderr) -> int:
     Path(kb_dir).mkdir(parents=True, exist_ok=True)
     if not (Path(kb_dir) / "index.md").is_file():
         kb_index.run_reindex(kb_dir, "open", False, None, stderr)
-    script = terminal_mod.prepare(kb_dir, claude)
+    script = terminal_mod.prepare(kb_dir, claude, profile=topics_mod.active(),
+                                  base_id=base.id if base is not None else None)
     try:
         r = OPEN_RUNNER(["open", "-a", "Terminal", str(script)])
     except Exception as e:
@@ -504,6 +597,81 @@ def _cmd_terminal(args, stdout, stderr) -> int:
         stderr.write("error: Terminal could not be opened\n")
         return 1
     track("kb_terminal_opened", {"outcome": "opened"})
+    return 0
+
+
+def _with_count(props):
+    """The props plus how many knowledge bases are listed now (never a name or a folder)."""
+    found, _, _ = bases_mod.load(settings_mod.load()[0])
+    props = dict(props)
+    props["bases_count"] = len(found)
+    return props
+
+
+def _cmd_kb(args, stdout, stderr) -> int:
+    action = args.action
+    if action is None:
+        stderr.write("usage: magpie kb {list,add,rename,edit,remove,use} ...\n")
+        return 2
+    if action == "list":
+        settings, _ = settings_mod.load()
+        found, current, warnings = bases_mod.load(settings)
+        for w in warnings:
+            stderr.write("warning: %s\n" % w)
+        if args.json:
+            stdout.write(json.dumps({"current": current,
+                                     "bases": [bases_mod.to_json(b, current) for b in found]},
+                                    ensure_ascii=False) + "\n")
+        else:
+            for b in found:
+                stdout.write("%s %s  (%s)  %s\n" % ("*" if b.id == current else " ", b.name, b.id, b.path))
+        return 0
+    try:
+        if action == "add":
+            b, existed = bases_mod.add(args.name, path=args.path, about=args.about, topics=args.topic)
+            track("kb_base_added", _with_count({
+                "outcome": "ok", "topics_count": len(b.topics), "about_given": bool(b.about),
+                "path_default": not args.path, "folder_existed": existed}))
+        elif action == "rename":
+            b = bases_mod.rename(args.base, args.name)
+        elif action == "edit":
+            b = bases_mod.edit(args.base, about=args.about, topics=args.topic, path=args.path)
+        elif action == "remove":
+            b = bases_mod.remove(args.base)
+        else:
+            b = bases_mod.use(args.base)
+    except bases_mod.BaseError as e:
+        if action == "add":
+            track("kb_base_added", _with_count({
+                "outcome": e.reason, "topics_count": len(args.topic or []),
+                "about_given": bool((args.about or "").strip()), "path_default": not args.path,
+                "folder_existed": False}))
+        else:
+            settings, _ = settings_mod.load()
+            target = bases_mod.find(bases_mod.load(settings)[0], args.base)
+            track("kb_base_changed", _with_count({
+                "action": action, "outcome": e.reason,
+                "builtin": bool(target is not None and target.builtin)}))
+        stderr.write("error: %s (%s)\n" % (e, e.reason))
+        return 2
+    if action != "add":
+        track("kb_base_changed", _with_count({"action": action, "outcome": "ok", "builtin": b.builtin}))
+    if action == "edit" and not b.builtin and (args.topic is not None or args.path is not None):
+        # New topics or a new folder: rebuild its pages and index under the new profile now.
+        with topics_mod.using(bases_mod.profile(b)):
+            try:
+                kb_index.rebuild_tracked(b.path, "command")
+            except (kb_index.KbLockTimeout, OSError, ValueError) as e:
+                stderr.write("warning: the pages were not rebuilt (%s); run magpie reindex --base %s\n"
+                             % (type(e).__name__, b.id))
+    settings, _ = settings_mod.load()
+    _, current, _ = bases_mod.load(settings)
+    if args.json:
+        stdout.write(json.dumps(bases_mod.to_json(b, current), ensure_ascii=False) + "\n")
+    elif action == "remove":
+        stdout.write("Unlisted %s; its folder stays at %s\n" % (b.name, b.path))
+    else:
+        stdout.write("%s %s  (%s)  %s\n" % ("*" if b.id == current else " ", b.name, b.id, b.path))
     return 0
 
 
@@ -528,9 +696,15 @@ def _cmd_settings(args, stdout, stderr) -> int:
         stdout.write(json.dumps(settings[args.key], ensure_ascii=False) + "\n")
         return 0
     try:
+        if args.key == "kb_dir":
+            # AI Corporate's folder: the same checks as any knowledge base's folder.
+            bases_mod.check_builtin_path(settings_mod.coerce("kb_dir", args.value))
         value = settings_mod.set_value(args.key, args.value)
     except ValueError as e:
         stderr.write("error: %s\n" % e)
+        return 2
+    except bases_mod.BaseError as e:
+        stderr.write("error: %s (%s)\n" % (e, e.reason))
         return 2
     stdout.write(json.dumps(value, ensure_ascii=False) + "\n")
     return 0
@@ -553,6 +727,20 @@ def main(argv=None, stdout=None, stderr=None) -> int:
     if args.command is None:
         parser.print_usage(stderr)
         return 2
+    saved_profile = topics_mod.active()
+    try:
+        return _dispatch(args, stdout, stderr)
+    except BothGiven:
+        stderr.write("error: --kb and --base cannot be used together\n")
+        return 2
+    except UnknownBase as e:
+        stderr.write("error: no knowledge base named %s (unknown_base)\n" % e.name)
+        return 2
+    finally:
+        topics_mod.use(saved_profile)
+
+
+def _dispatch(args, stdout, stderr) -> int:
     try:
         if args.command == "ingest":
             return _cmd_ingest(args, stdout, stderr)
@@ -578,7 +766,11 @@ def main(argv=None, stdout=None, stderr=None) -> int:
             return _cmd_open(args, stdout, stderr)
         if args.command == "terminal":
             return _cmd_terminal(args, stdout, stderr)
+        if args.command == "kb":
+            return _cmd_kb(args, stdout, stderr)
         return _cmd_settings(args, stdout, stderr)
+    except (BothGiven, UnknownBase):
+        raise
     except Exception:
         import traceback
         traceback.print_exc(file=stderr)
