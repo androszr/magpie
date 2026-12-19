@@ -3,7 +3,8 @@
 
 Appends its argv to $FAKE_YTDLP_ARGV_LOG (one JSON list per line) and behaves by
 $FAKE_YTDLP_MODE: ok | bot_check | sign_in | po_token | rate_limited | network |
-unavailable | cookies_unreadable | fail_all.
+unavailable | cookies_unreadable | fail_all | partial_fail_all (writes the
+info JSON and captions, then refuses every attempt).
 """
 import json
 import os
@@ -19,6 +20,7 @@ CANNED = {
     "unavailable": "ERROR: [youtube] abc: Video unavailable. This video has been removed",
     "cookies_unreadable": "ERROR: could not find chrome cookies database in /nowhere",
     "fail_all": "ERROR: [youtube] abc: Sign in to confirm you're not a bot",
+    "partial_fail_all": "ERROR: [youtube] abc: The following formats require a GVS PO Token",
 }
 
 
@@ -39,7 +41,12 @@ def main():
     cookies = "--cookies-from-browser" in argv
     if cookies and mode != "cookies_unreadable":
         sys.stderr.write("Extracted 42 cookies from chrome\n")
-    if mode != "ok" and not (skip and mode != "fail_all"):
+    if mode == "partial_fail_all" and not skip:
+        with open(os.path.join(work, vid + ".info.json"), "w") as fh:
+            json.dump({"id": vid, "title": "Fake title", "height": 1080}, fh)
+        with open(os.path.join(work, vid + ".en.vtt"), "w") as fh:
+            fh.write("WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n")
+    if mode != "ok" and not (skip and mode not in ("fail_all", "partial_fail_all")):
         sys.stderr.write(CANNED.get(mode, CANNED["bot_check"]) + "\n")
         sys.stderr.write("Cookie: SAPISID=" + SECRET + "\n")
         return 1

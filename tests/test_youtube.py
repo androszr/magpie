@@ -226,6 +226,16 @@ class DownloadTests(FakeEnv):
         self.assertEqual(r.status, "failed")
         self.assertEqual(len(self.calls()), 2)
 
+    def test_first_attempt_files_kept_when_captions_retry_is_refused(self):
+        self.mode("partial_fail_all")
+        r = self.go()
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual((r.status, r.reason), ("captions_only", "po_token"))
+        self.assertIn("video_not_downloaded", r.warnings)
+        self.assertTrue(r.info_path.is_file())
+        self.assertTrue(r.captions_path.is_file())
+        self.assertEqual(r.info["title"], "Fake title")
+
     def test_stale_work_folder_cannot_fake_a_video(self):
         stale = self.out / (".work-%s-old" % VID)
         stale.mkdir(parents=True)

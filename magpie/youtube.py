@@ -506,7 +506,11 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                         code2, text2 = attempt(True, reason is not Reason.cookies_unreadable)
                         seen_cookies = max(seen_cookies, cookies_extracted(text2))
                         output_tail = output_tail + "\n" + text2
-                        _, captions, info_path, info = _collect(work, out_dir, video_id, False)
+                        _, captions2, info_path2, info2 = _collect(work, out_dir, video_id, False)
+                        # Keep what the full attempt already saved when the retry brings nothing.
+                        if info_path2 is not None:
+                            info_path, info = info_path2, info2
+                        captions = captions2 or captions
                         text = text + "\n" + text2
                         if info_path is not None:
                             result.status = "captions_only"
