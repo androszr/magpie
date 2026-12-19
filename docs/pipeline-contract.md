@@ -76,7 +76,7 @@ paragraph break before the limit, the warning `text_truncated` is added, a
 progress message says so, and `## Source details` records "Read the first N of
 M characters". Articles are fetched by `magpie/fetch.py` (the only module that
 touches the network): verified TLS only, no cookies, no compression, 20 s
-timeout; where the system Python cannot build a certificate chain the same
+per read and 60 s for the whole page; where the system Python cannot build a certificate chain the same
 request is retried hop by hop through `/usr/bin/curl`. Claude reads an article
 with no tools and an empty working directory (`--tools ""`): the page is
 untrusted text. Any `scheme://` link other than `http(s)` and `file` is

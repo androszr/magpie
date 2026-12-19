@@ -198,7 +198,7 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
 - Article pipeline (plan `goals/2026-12-19-magpie-foundation/plans/03-article.md`,
   2026-12-19): `magpie.article.ingest_article` (registered for `article`) runs
   `magpie.fetch` (the only module allowed to touch the network: http(s) only,
-  address guard re-checked on every redirect hop, 5 MB / 20 s caps, verified
+  address guard re-checked on every redirect hop, 5 MB cap, 20 s per read and 60 s for the whole page, verified
   TLS, `/usr/bin/curl` hop-by-hop fallback on a cert-chain failure, never
   unverified) then `magpie.extract` (trafilatura via `find_tool`, stdlib
   fallback), then `magpie.understand` (mission + `prompts/understand.md`, Claude
