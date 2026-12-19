@@ -49,6 +49,11 @@ class NoteMeta(NamedTuple):
     summary: str
     rel_path: str
     warnings: List[str]
+    vendors: List[str] = []
+    models: List[str] = []
+    tools: List[str] = []
+    tags: List[str] = []
+    baseline: str = ""
 
 
 class RebuildReport(NamedTuple):
@@ -75,10 +80,15 @@ def _unquote(v: str) -> str:
 def _split_flow(v: str) -> List[str]:
     inner = v.strip()[1:-1]
     out, cur, quote_ch = [], "", ""
+    escaped = False
     for ch in inner:
         if quote_ch:
             cur += ch
-            if ch == quote_ch:
+            if escaped:
+                escaped = False
+            elif ch == "\\" and quote_ch == '"':
+                escaped = True
+            elif ch == quote_ch:
                 quote_ch = ""
         elif ch in "\"'":
             quote_ch = ch
@@ -175,8 +185,17 @@ def read_note(path) -> NoteMeta:
         summary = _section_first_line(body, "## Summary")
     source = fm.get("source") if isinstance(fm.get("source"), str) else ""
     kind = fm.get("kind") if isinstance(fm.get("kind"), str) else ""
+    def flat(key: str) -> List[str]:
+        raw = fm.get(key)
+        if isinstance(raw, str):
+            raw = [raw]
+        return [x for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
+
+    relation = fm.get("baseline")
     return NoteMeta(title=title, source=source, kind=kind, ingested=ingested, topics=topics,
-                    summary=_one_line(summary), rel_path="notes/%s" % p.name, warnings=warnings)
+                    summary=_one_line(summary), rel_path="notes/%s" % p.name, warnings=warnings,
+                    vendors=flat("vendors"), models=flat("models"), tools=flat("tools"),
+                    tags=flat("tags"), baseline=relation if isinstance(relation, str) else "")
 
 
 def list_notes(kb_dir) -> List[NoteMeta]:
@@ -184,7 +203,7 @@ def list_notes(kb_dir) -> List[NoteMeta]:
     if not folder.is_dir():
         return []
     notes = [read_note(p) for p in folder.glob("*.md")
-             if p.is_file() and not p.name.endswith(".transcript.md")]
+             if p.is_file() and not p.name.endswith((".transcript.md", ".source.md"))]
     return sorted(notes, key=lambda n: (n.ingested, n.rel_path), reverse=True)
 
 

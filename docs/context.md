@@ -136,6 +136,17 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `prompts/baseline.md` for strict JSON, validates every claim's evidence in code, and
   writes `<kb_dir>/baseline.md`. An existing page is refused unless `--force`, which
   keeps a dated copy in `<kb_dir>/.backups/` first.
+- Richer notes (plan `goals/2026-12-19-kb-upscale/plans/11-richer-notes.md`, 2026-12-19):
+  the one Claude call that already reads an item also returns `summary_line`, `vendors`,
+  `models`, `tools`, `tags` and, when `<kb>/baseline.md` exists, `baseline_relation` +
+  `baseline_note`. `magpie.entities` (pure helpers) cleans and canonicalises them against the
+  spellings already in the knowledge base; `understand._validate` repairs them and never fails
+  on them. Notes emit the keys only when non-empty (a note without them renders as before),
+  gain the optional `## Against where we are today` section, and an article keeps its full text
+  in `notes/<stem>.source.md` (written first, so a note never links to a missing file;
+  `kb_index.list_notes` skips it like the transcript). Notes filed earlier keep their shape and
+  are not backfilled. The `youtube_ingest` captions fallback uses its own prompt and files
+  without the new facts unless the answer carries them.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain

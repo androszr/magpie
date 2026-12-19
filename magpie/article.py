@@ -8,7 +8,7 @@ from urllib.parse import urldefrag
 
 from magpie import extract as extract_mod
 from magpie import fetch as fetch_mod
-from magpie import kb, toolpath, understand as understand_mod
+from magpie import entities, kb, toolpath, understand as understand_mod
 from magpie.analytics import track
 from magpie.claude import SubprocessClaude
 from magpie.progress import Emitter, Result
@@ -73,7 +73,9 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
     meta = {"title": got.title, "author": got.author, "published": got.published,
             "site": got.site}
     try:
-        u = understand_mod.understand(text, meta, kind=KIND, claude=claude)
+        u = understand_mod.understand(
+            text, meta, kind=KIND, claude=claude,
+            known_names=entities.known_names(kb_dir), baseline_text=entities.read_baseline(kb_dir))
     except understand_mod.UnderstandError as e:
         return fail(e.reason)
     warnings.extend(u.warnings)
@@ -102,8 +104,19 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
                        ingested=today or date.today(), topics=u.topics, summary=u.summary,
                        why_it_matters=u.why_it_matters, key_points=u.key_points,
                        sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
-                       source_details=details)
-        path = kb.write_note(kb_dir, note)
+                       source_details=details, summary_line=u.summary_line, vendors=u.vendors,
+                       models=u.models, tools=u.tools, tags=u.tags,
+                       baseline_relation=u.baseline_relation, baseline_note=u.baseline_note)
+        full_text = got.text
+        title = u.title
+
+        def source_file(stem: str) -> str:
+            return "# Source text: %s\n\n[Back to the note](%s.md)\n\n%s\n" % (title, stem, full_text)
+
+        saved: List[str] = []
+        path = kb.write_note(kb_dir, note, side_files={kb.SOURCE_SUFFIX: source_file},
+                             warnings=saved)
+        warnings.extend(w for w in saved if w not in warnings)
     except (OSError, ValueError):
         return fail("kb_write_failed")
 
@@ -114,4 +127,10 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
         "truncated": truncated, "topics_count": len(u.topics),
         "key_points_count": len(u.key_points), "sections_count": len(u.sections),
         "claude_retried": "claude_retried" in u.warnings})
+    track("note_enriched", {
+        "kind": KIND, "vendors_count": len(u.vendors), "models_count": len(u.models),
+        "tools_count": len(u.tools), "tags_count": len(u.tags),
+        "summary_line_from": u.summary_line_from,
+        "baseline_relation": u.baseline_relation or "none",
+        "source_saved": "source_text_not_saved" not in warnings})
     return Result("ok", note_path=str(path), title=u.title, kind=KIND, warnings=warnings)

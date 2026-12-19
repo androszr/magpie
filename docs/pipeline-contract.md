@@ -75,7 +75,11 @@ this contract; the cause on stderr).
 Result `warnings` are codes: `extractor_missing` and `extractor_failed` (the
 article text came from the built-in fallback), `text_truncated`,
 `claude_retried`, `topic_dropped` (a topic outside the five was ignored),
-`no_topics` (filed with none), plus the yt-dlp ones under Tool update.
+`no_topics` (filed with none), `baseline_relation_dropped` (the assistant's relation to
+"Where we are today" was not one of the five words, or no such page exists),
+`enrichment_dropped` (the extra facts could not be read; the note is filed without
+them), `source_text_not_saved` (an article's full text could not be written beside
+the note; the note carries no link to it), plus the yt-dlp ones under Tool update.
 
 ## Article reading limit
 
@@ -294,6 +298,26 @@ item, in its order), `## What we could try` and `## Caveats`, then (videos)
 relative links to the topic pages). The five fixed topics:
 `models-and-open-source-migration`, `costs-and-invoices`, `automation`,
 `skills-technical`, `skills-business`.
+
+### Richer notes (step 11)
+
+Optional front matter keys follow `topics`, each written only when non-empty and in
+this order: `summary` (one sentence, at most 200 characters), `vendors`, `models`,
+`tools`, `tags` (flat flow lists of JSON-quoted strings, for example
+`vendors: ["Anthropic", "Acme, Inc."]`; at most 12 names or 8 lowercase-dash tags,
+names at most 60 characters) and `baseline` (`new`, `confirms`, `extends`,
+`contradicts` or `unrelated`). A note with none of them renders exactly as before, and
+a reader treats a missing key as empty. The same vendor, model or tool keeps one
+spelling: the 50 most used per kind in the knowledge base go into the prompt and
+names that differ only in capitals, spaces or punctuation take the known spelling.
+When `<kb>/baseline.md` exists the assistant is also asked how the item relates to it,
+and a `## Against where we are today` section (a relation word, one or two sentences
+and a link to `baseline.md`) sits right after `## Why it matters for our AI stack`;
+without the page it is neither asked nor written. An article's full extracted text is
+kept in `notes/<stem>.source.md` (`<stem>` is the note's final file name, after any
+`-2`), linked from `## Source details` as `Full text`, and never listed as a note.
+The file is written before the note, so a failure leaves a filed note with no link and
+the warning `source_text_not_saved`. Notes filed before this step keep their shape.
 
 ## Pages, search and open (step 04)
 

@@ -73,7 +73,7 @@ class Base(unittest.TestCase):
 
     def notes(self):
         d = Path(self.kb) / "notes"
-        return sorted(d.glob("*.md")) if d.exists() else []
+        return sorted(f for f in d.glob("*.md") if not f.name.endswith(".source.md")) if d.exists() else []
 
     def events(self):
         if not os.path.exists(self.log):
