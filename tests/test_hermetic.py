@@ -12,6 +12,7 @@ FALLBACK_STDLIB = {
     "json", "os", "pathlib", "re", "shutil", "subprocess", "sys", "tempfile", "time",
     "traceback", "typing", "unicodedata", "urllib", "uuid", "io", "textwrap", "hashlib",
     "html", "enum", "functools", "itertools", "contextlib", "string", "random", "math",
+    "email", "http", "ipaddress", "socket", "ssl",
 }
 STDLIB = set(getattr(sys, "stdlib_module_names", FALLBACK_STDLIB))
 BANNED = ("urllib.request", "http.client", "socket", "ssl", "smtplib")
