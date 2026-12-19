@@ -5,6 +5,8 @@ Appends its argv to $FAKE_YTDLP_ARGV_LOG (one JSON list per line) and behaves by
 $FAKE_YTDLP_MODE: ok | bot_check | sign_in | po_token | rate_limited | network |
 unavailable | cookies_unreadable | fail_all | partial_fail_all (writes the
 info JSON and captions, then refuses every attempt).
+Extras: FAKE_YTDLP_INFO (a JSON file merged over the canned info), FAKE_YTDLP_VTT
+(captions text file), FAKE_YTDLP_EMPTY (no description, no captions).
 """
 import json
 import os
@@ -59,10 +61,23 @@ def main():
         "formats": [{"url": "https://example.invalid/x", "cookies": SECRET}],
         "http_headers": {"Cookie": SECRET}, "_version": {"x": 1},
     }
+    rich = os.environ.get("FAKE_YTDLP_INFO")
+    if rich:
+        with open(rich) as fh:
+            info.update(json.load(fh))
+        info["id"] = vid
+    if os.environ.get("FAKE_YTDLP_EMPTY"):
+        info["description"] = ""
     with open(os.path.join(work, vid + ".info.json"), "w") as fh:
         json.dump(info, fh)
-    with open(os.path.join(work, vid + ".en.vtt"), "w") as fh:
-        fh.write("WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n")
+    vtt = os.environ.get("FAKE_YTDLP_VTT")
+    text = "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n"
+    if vtt:
+        with open(vtt) as fh:
+            text = fh.read()
+    if not os.environ.get("FAKE_YTDLP_EMPTY"):
+        with open(os.path.join(work, vid + ".en.vtt"), "w") as fh:
+            fh.write(text)
     if not skip:
         with open(os.path.join(work, vid + ".mp4"), "wb") as fh:
             fh.write(b"fake video")

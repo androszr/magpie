@@ -56,7 +56,9 @@ redirect without a target), `too_large` (page over 5,000,000 bytes),
 `unsupported_content` (not `text/html` or `application/xhtml+xml`), `no_text`
 (under 200 characters of readable text), `tool_missing`, `fetch_failed`
 (timeout, DNS, connection, or more than 5 redirects), `extract_failed`,
-`download_refused`, `transcribe_failed`, `transcribe_model_not_local`,
+`download_refused` (YouTube gave nothing at all), `not_a_youtube_video` (a playlist,
+channel or malformed YouTube link), `nothing_to_read` (the download was refused and
+there were no captions and no description), `transcribe_failed`, `transcribe_model_not_local`,
 `frames_failed`, `claude_failed`,
 `invalid_claude_output` (Claude's answer unreadable twice), `kb_write_failed`,
 `internal` (an unexpected exception, or an ingester returning a result outside
@@ -117,6 +119,43 @@ video shows`, front-matter `kind: video`, `duration`, `transcript`, up to 6
 thumbnails in `notes/<stem>-frames/` and the page `notes/<stem>.transcript.md`
 (never indexed as a note). `captions` (SRT/VTT text or segments) is the fallback
 when there is no sound or `mw` fails.
+
+## YouTube link ingest (step 07)
+
+`magpie ingest <YouTube URL>` runs `magpie.youtube_ingest.ingest_youtube`.
+Stages: `queued`, `updating_tools`, `downloading`, then the local-video stages
+(`transcribing`, `cutting_frames`, `understanding`, `filing`), `done`. The link is cleaned
+to `https://www.youtube.com/watch?v=<id>` (share tokens, `list=`, `t=` are dropped;
+`youtu.be`, `/shorts/`, `/live/`, `/embed/`, `m.`, `music.` and `youtube-nocookie.com` all
+map to it) and only that address reaches yt-dlp.
+
+- **De-duplication:** the 11-character video id is stored as front-matter `youtube_id`. A
+  repeat of the same id (any share form) is answered before anything is downloaded: stages
+  `queued`, `done`, `status` `ok`, the existing `note_path`, and a warning starting
+  `Already in your knowledge base (filed <date>)` (plus `That note was written from
+  captions only.` when it was). Nothing is re-filed.
+- **Front matter added (all additive, a reader treats a missing key as absent):**
+  `youtube_id`, `channel`, `duration` (`M:SS` or `H:MM:SS`, else `unknown`),
+  `duration_seconds` (omitted when unknown), `upload_date` (`YYYY-MM-DD`), `video_read`
+  (`true` for a full note, `false` for a captions-only one). `source` is the clean address.
+  `## Source details` lists the channel, upload date, duration and the chapters.
+- **Captions** reach Claude after the transcript, labelled as context only; the transcript
+  stays the primary source.
+- **Refused download:** when yt-dlp refuses but the info and captions came through, a note is
+  filed from captions and description alone, with `video_read: false` and, directly under
+  the front matter, a banner `> **The video itself could not be downloaded.** <reason>
+  This note was written from YouTube's captions and the video's description only — no frames
+  were looked at and the voice was not transcribed.` The same text (no Markdown) is
+  `warnings[0]`. No `transcribing` or `cutting_frames` stage runs. With neither captions nor
+  description the result is `failed` / `nothing_to_read`. A download that yields not even the
+  info is `failed` / `download_refused` (or `tool_missing`).
+- **Hygiene:** downloads live in a `magpie-yt-*` folder in `$TMPDIR`, removed in a
+  `finally` (a killed process can leave one; macOS clears `$TMPDIR`). Only the reason enum and
+  its plain sentence leave `magpie.youtube`; yt-dlp's own text never reaches a note, a
+  message, a warning or the log, and no sentence names a cookie.
+- A failed weekly yt-dlp update is the warning `Couldn't refresh the video downloader this
+  week; used the installed version.` and the ingest goes on. Two runs of one link at once are
+  serialised by a per-id lock in the settings folder, so the second reports the first's note.
 
 ## Exit codes
 

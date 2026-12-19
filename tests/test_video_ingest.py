@@ -435,9 +435,9 @@ class CliTests(Base):
         code, out, _ = self.run_cli("ingest", os.path.join(self.dir, "gone.mp4"), "--kb", self.kb, "--json")
         self.assertEqual(json.loads(out.splitlines()[-1])["error"], "not_found")
 
-    def test_youtube_link_still_not_implemented(self):
+    def test_youtube_link_without_a_video_id_is_refused(self):
         code, out, _ = self.run_cli("ingest", "https://youtu.be/abc", "--kb", self.kb, "--json")
-        self.assertEqual(json.loads(out.splitlines()[-1])["error"], "not_implemented")
+        self.assertEqual(json.loads(out.splitlines()[-1])["error"], "not_a_youtube_video")
 
 
 if __name__ == "__main__":

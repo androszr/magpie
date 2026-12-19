@@ -60,6 +60,8 @@ public enum FailureReason: Equatable {
             case "fetch_failed": return "Failed: the page could not be fetched"
             case "extract_failed": return "Failed: the text could not be read from the page"
             case "download_refused": return "Failed: the video download was refused"
+            case "not_a_youtube_video": return "Failed: this link is not one YouTube video"
+            case "nothing_to_read": return "Failed: the video was refused and there were no captions or description to read"
             case "transcribe_failed": return "Failed: the voice could not be transcribed"
             case "transcribe_model_not_local": return "Failed: the transcription setting names an online engine; pick a local model"
             case "frames_failed": return "Failed: the key frames could not be cut from the video"

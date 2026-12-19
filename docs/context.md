@@ -116,6 +116,19 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   block is rewritten, text above and below is the person's, and a page with
   broken markers is left alone with a `markers_broken` warning. Summaries come
   from front-matter `summary`, else the first `## Summary` line (200 chars).
+- YouTube link ingest (plan `goals/2026-12-19-magpie-foundation/plans/07-youtube-ingest.md`,
+  2026-12-19): `magpie.youtube_ingest.ingest_youtube` (reached from `video.ingest_source`
+  for a YouTube host) cleans the link to `watch?v=<id>`, answers a repeat id from the
+  front-matter `youtube_id` before any download (`kb.find_note_by_youtube_id`; a per-id
+  lock file makes two simultaneous runs file once), downloads through `magpie.youtube`
+  (which already does the weekly update; a failed update is a warning), and calls
+  `video.ingest_video` with the info JSON as metadata, captions as context after the
+  transcript, and `extra_front_matter` (`youtube_id, channel, duration, duration_seconds,
+  upload_date, video_read`). A refused download that left info or captions files a
+  captions-only note with a banner and `video_read: false`; no captions and no description
+  is `nothing_to_read`. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
+  repeat is reported, never re-filed (no `--refresh`). Tests fake the seams through
+  `youtube_ingest.SEAMS`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain

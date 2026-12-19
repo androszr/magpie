@@ -10,7 +10,7 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from magpie import kb_index
 from magpie.topics import TOPICS as TOPIC_LIST, TOPIC_SLUGS
@@ -57,6 +57,8 @@ class Note:
     key_points: List[str] = field(default_factory=list)
     source_details: List[str] = field(default_factory=list)
     video: Optional[VideoBlock] = None
+    extra_front_matter: Optional[Dict[str, Any]] = None  # additive keys (text, int or bool)
+    banner: Optional[str] = None  # a Markdown line shown directly under the front matter
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -87,8 +89,27 @@ def is_transcript(name: str) -> bool:
     return str(name).endswith(TRANSCRIPT_SUFFIX)
 
 
+_RESERVED_KEYS = ("title", "source", "kind", "ingested", "topics", "transcript")
+_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _extra_lines(extra: Optional[Dict[str, Any]]) -> List[str]:
+    out = []
+    for key, value in (extra or {}).items():
+        if key in _RESERVED_KEYS or not _KEY_RE.match(str(key)) or value is None:
+            continue
+        if isinstance(value, bool):
+            out.append("%s: %s" % (key, "true" if value else "false"))
+        elif isinstance(value, int):
+            out.append("%s: %d" % (key, value))
+        else:
+            out.append("%s: %s" % (key, _q(str(value))))
+    return out
+
+
 def render_note(note: Note, stem: str = "") -> str:
     v = note.video
+    extra = note.extra_front_matter or {}
     head = [
         "---",
         "title: %s" % _q(note.title),
@@ -96,14 +117,17 @@ def render_note(note: Note, stem: str = "") -> str:
         "kind: %s" % _q(note.kind),
         "ingested: %s" % _q(note.ingested.isoformat()),
     ]
-    if v is not None and v.duration:
+    if v is not None and v.duration and "duration" not in extra:
         head.append("duration: %s" % _q(v.duration))
     if v is not None and v.transcript is not None:
         head.append("transcript: %s" % _q(stem + TRANSCRIPT_SUFFIX))
+    head += _extra_lines(extra)
+    banner = ["%s" % note.banner.strip(), ""] if note.banner and note.banner.strip() else []
     lines = head + [
         "topics: [%s]" % ", ".join(_q(t) for t in note.topics),
         "---",
         "",
+    ] + banner + [
         "# %s" % note.title,
         "",
         "## Summary",
@@ -132,6 +156,26 @@ def render_note(note: Note, stem: str = "") -> str:
     body = "\n".join(lines) + "\n"
     return kb_index.splice_block(body, kb_index.render_note_topics_block(note.topics),
                                  "topics", note.title)
+
+
+def find_note_by_youtube_id(kb_dir, video_id: str):
+    """(path, front matter) of the note filed for this video id, or None. Never raises."""
+    try:
+        files = sorted(Path(kb_dir, "notes").glob("*.md"))
+    except OSError:
+        return None
+    for path in files:
+        if path.name.startswith(".") or is_transcript(path.name):
+            continue
+        try:
+            with open(str(path), "r", encoding="utf-8", errors="replace") as fh:
+                head = fh.read(16384)
+            front, _ = kb_index.split_front_matter(head)
+        except (OSError, ValueError):
+            continue
+        if front.get("youtube_id") == video_id:
+            return path, front
+    return None
 
 
 def _write_video_note(kb_dir, note: Note, base: str) -> Path:
