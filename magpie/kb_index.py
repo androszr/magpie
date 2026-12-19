@@ -1,0 +1,429 @@
+"""Front page, topic pages and note topic links, rebuilt from the notes themselves.
+
+Ordinary code only: no AI, no network, no outside program. Magpie rewrites
+nothing but the marker-delimited blocks; everything outside them is the
+person's and kept byte for byte.
+"""
+from __future__ import annotations
+
+import errno
+import fcntl
+import os
+import re
+import tempfile
+import json
+import time
+from pathlib import Path
+from typing import Dict, List, NamedTuple, Optional, Tuple
+from urllib.parse import quote
+
+from magpie.analytics import track
+from magpie.topics import BY_SLUG, TOPIC_SLUGS, TOPICS
+
+INDEX_LATEST = 20
+SUMMARY_MAX = 200
+LOCK_SECONDS = 10.0
+LOCK_NAME = ".magpie.lock"
+
+INDEX_MISSION = (
+    "A new AI stack for a retail corporation: start on Claude, then move to open-source\n"
+    "models for predictable invoices and shorter lead times.\n"
+    "Raise the capabilities of technical and business staff alike.\n"
+    "Automation first: AI only where plain automation cannot do the job."
+)
+
+_TAIL = " — Magpie rewrites this block; write your own text above or below it -->"
+_LEGACY_TOPICS_LINE = re.compile(r"^\*\*Topics:\*\* (\[[^\]]*\]\(\.\./topics/[a-z0-9-]+\.md\)(, )?)+\s*$")
+
+
+class KbLockTimeout(Exception):
+    pass
+
+
+class NoteMeta(NamedTuple):
+    title: str
+    source: str
+    kind: str
+    ingested: str
+    topics: List[str]
+    summary: str
+    rel_path: str
+    warnings: List[str]
+
+
+class RebuildReport(NamedTuple):
+    notes: int
+    changed: List[str]
+    warnings: List[str]
+
+
+# ---------------------------------------------------------------- reading
+
+def _unquote(v: str) -> str:
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        import json
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v[1:-1]
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("''", "'")
+    return v
+
+
+def _split_flow(v: str) -> List[str]:
+    inner = v.strip()[1:-1]
+    out, cur, quote_ch = [], "", ""
+    for ch in inner:
+        if quote_ch:
+            cur += ch
+            if ch == quote_ch:
+                quote_ch = ""
+        elif ch in "\"'":
+            quote_ch = ch
+            cur += ch
+        elif ch == ",":
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return [_unquote(x) for x in out if x.strip()]
+
+
+def split_front_matter(text: str) -> Tuple[Dict[str, object], str]:
+    """(front matter keys, body). A missing or broken header gives ({}, text)."""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end = i
+            break
+    if end is None:
+        return {}, text
+    fm: Dict[str, object] = {}
+    key = None
+    for line in lines[1:end]:
+        m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
+        if m:
+            key, val = m.group(1), m.group(2).strip()
+            if val.startswith("[") and val.endswith("]"):
+                fm[key] = _split_flow(val)
+            elif val == "":
+                fm[key] = []
+            else:
+                fm[key] = _unquote(val)
+        elif key is not None and re.match(r"^\s*-\s+", line) and isinstance(fm.get(key), list):
+            fm[key].append(_unquote(re.sub(r"^\s*-\s+", "", line)))  # type: ignore[union-attr]
+    return fm, "\n".join(lines[end + 1:])
+
+
+def _section_first_line(body: str, heading: str) -> str:
+    lines = body.split("\n")
+    for i, line in enumerate(lines):
+        if line.strip() == heading:
+            for nxt in lines[i + 1:]:
+                if nxt.startswith("#"):
+                    return ""
+                if nxt.strip():
+                    return nxt.strip()
+    return ""
+
+
+def _one_line(text: str, limit: int = SUMMARY_MAX) -> str:
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if " " in cut:
+        cut = cut[:cut.rfind(" ")]
+    return cut.rstrip(" ,;:.") + "…"
+
+
+def read_note(path) -> NoteMeta:
+    p = Path(path)
+    warnings: List[str] = []
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    fm, body = split_front_matter(text)
+    stem = p.stem
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})-(.*)$", stem)
+    date_part = m.group(1) if m else ""
+    title = fm.get("title")
+    if not isinstance(title, str) or not title.strip():
+        title = (m.group(2) if m else stem).replace("-", " ")
+    ingested = fm.get("ingested")
+    if not isinstance(ingested, str) or not ingested.strip():
+        ingested = date_part
+    topics: List[str] = []
+    raw = fm.get("topics")
+    if isinstance(raw, str):
+        raw = [raw]
+    for t in raw if isinstance(raw, list) else []:
+        if t in TOPIC_SLUGS:
+            if t not in topics:
+                topics.append(t)
+        else:
+            warnings.append("unknown_topic:%s" % t)
+    summary = fm.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        summary = _section_first_line(body, "## Summary")
+    source = fm.get("source") if isinstance(fm.get("source"), str) else ""
+    kind = fm.get("kind") if isinstance(fm.get("kind"), str) else ""
+    return NoteMeta(title=title, source=source, kind=kind, ingested=ingested, topics=topics,
+                    summary=_one_line(summary), rel_path="notes/%s" % p.name, warnings=warnings)
+
+
+def list_notes(kb_dir) -> List[NoteMeta]:
+    folder = Path(kb_dir) / "notes"
+    if not folder.is_dir():
+        return []
+    notes = [read_note(p) for p in folder.glob("*.md") if p.is_file()]
+    return sorted(notes, key=lambda n: (n.ingested, n.rel_path), reverse=True)
+
+
+# ---------------------------------------------------------------- splicing
+
+def _marker_re(name: str, which: str) -> "re.Pattern[str]":
+    return re.compile(r"^<!-- magpie:%s:%s" % (re.escape(name), which))
+
+
+# Marker lines: "<!-- magpie:{name}:start ..." and "<!-- magpie:{name}:end -->"
+# ("generated" on index and topic pages, "topics" in notes).
+def splice_block(existing_text: Optional[str], block_body: str, name: str,
+                 title: str) -> Optional[str]:
+    """The page text with its generated block set to block_body, or None if the
+    markers are broken (the caller leaves the file alone)."""
+    start = "<!-- magpie:%s:start%s" % (name, _TAIL)
+    end = "<!-- magpie:%s:end -->" % name
+    block = "%s\n%s\n%s\n" % (start, block_body.strip("\n"), end)
+    if existing_text is None:
+        return "# %s\n\n%s" % (title, block)
+    lines = existing_text.split("\n")
+    starts = [i for i, l in enumerate(lines) if _marker_re(name, "start").match(l)]
+    ends = [i for i, l in enumerate(lines) if _marker_re(name, "end").match(l)]
+    if not starts and not ends:
+        base = existing_text
+        if name == "topics":
+            base = "\n".join(l for l in lines if not _LEGACY_TOPICS_LINE.match(l))
+            base = re.sub(r"\n{3,}", "\n\n", base)
+        if base and not base.endswith("\n"):
+            base += "\n"
+        return base + ("\n" if base else "") + block
+    if len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+        return None
+    s, e = starts[0], ends[0]
+    new = lines[:s + 1] + block_body.strip("\n").split("\n") + lines[e:]
+    return "\n".join(new)
+
+
+# ---------------------------------------------------------------- rendering
+
+def _esc(title: str) -> str:
+    return title.replace("[", "\\[").replace("]", "\\]")
+
+
+def _link(label: str, target: str) -> str:
+    return "[%s](%s)" % (_esc(label), quote(target, safe="/"))
+
+
+def _note_line(n: NoteMeta, prefix: str) -> str:
+    file = n.rel_path.split("/", 1)[1]
+    parts = [n.ingested] if n.ingested else []
+    parts.append(_link(n.title, prefix + "notes/" + file))
+    if n.summary:
+        parts.append(n.summary)
+    return "- " + " — ".join(parts)
+
+
+def render_index(notes: List[NoteMeta], baseline_exists: bool) -> str:
+    out = ["## Where we are today", ""]
+    out.append("- [Where we are today](baseline.md)" if baseline_exists
+               else "- Where we are today — *not yet written*")
+    out += ["", "## What this knowledge base is for", "", INDEX_MISSION, "", "## Topics", ""]
+    for t in TOPICS:
+        count = sum(1 for n in notes if t.slug in n.topics)
+        out.append("- %s — %d note%s" % (_link(t.name, "topics/%s.md" % t.slug), count,
+                                         "" if count == 1 else "s"))
+    out += ["", "## Latest notes", ""]
+    if notes:
+        out += [_note_line(n, "") for n in notes[:INDEX_LATEST]]
+    else:
+        out.append("_No notes yet._")
+    return "\n".join(out)
+
+
+def render_topic(topic, notes: List[NoteMeta]) -> str:
+    mine = [n for n in notes if topic.slug in n.topics]
+    out = [topic.description, "", "%d note%s" % (len(mine), "" if len(mine) == 1 else "s"), ""]
+    if mine:
+        out += [_note_line(n, "../") for n in mine]
+    else:
+        out.append("_No notes yet._")
+    out += ["", "[Back to the index](../index.md)"]
+    return "\n".join(out)
+
+
+def render_note_topics_block(topics) -> str:
+    wanted = [t for t in TOPICS if t.slug in set(topics)]
+    out = ["## Topics", ""]
+    if wanted:
+        out += ["- [%s](../topics/%s.md)" % (t.name, t.slug) for t in wanted]
+    else:
+        out.append("_No topics._")
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------- writing
+
+def write_if_changed(path: Path, text: str) -> bool:
+    data = text.encode("utf-8")
+    try:
+        if path.read_bytes() == data:
+            return False
+    except OSError:
+        pass
+    try:
+        mode = path.stat().st_mode & 0o7777
+    except OSError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".magpie-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, str(path))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+class _Unreadable(Exception):
+    pass
+
+
+def _read(path: Path) -> Optional[str]:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError:
+        raise _Unreadable(str(path))
+
+
+class _Lock:
+    def __init__(self, path: Path, seconds: float):
+        self.path, self.seconds, self.fh = path, seconds, None
+
+    def __enter__(self):
+        self.fh = open(str(self.path), "a")
+        deadline = time.monotonic() + self.seconds
+        while True:
+            try:
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError as e:
+                if e.errno not in (errno.EAGAIN, errno.EACCES):
+                    self.fh.close()
+                    raise
+                if time.monotonic() >= deadline:
+                    self.fh.close()
+                    raise KbLockTimeout(str(self.path))
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        try:
+            fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            self.fh.close()
+
+
+def _put_block(path: Path, body: str, name: str, title: str, rel: str,
+               changed: List[str], warnings: List[str]) -> None:
+    try:
+        existing = _read(path)
+    except _Unreadable:
+        warnings.append("unreadable:%s" % rel)
+        return
+    new = splice_block(existing, body, name, title)
+    if new is None:
+        warnings.append("markers_broken:%s" % rel)
+        return
+    if write_if_changed(path, new):
+        changed.append(rel)
+
+
+def rebuild(kb_dir) -> RebuildReport:
+    kb = Path(kb_dir)
+    (kb / "notes").mkdir(parents=True, exist_ok=True)
+    (kb / "topics").mkdir(parents=True, exist_ok=True)
+    changed: List[str] = []
+    warnings: List[str] = []
+    with _Lock(kb / LOCK_NAME, LOCK_SECONDS):
+        notes = list_notes(kb)
+        for n in notes:
+            warnings += n.warnings
+        for n in notes:
+            _put_block(kb / n.rel_path, render_note_topics_block(n.topics), "topics",
+                       n.title, n.rel_path, changed, warnings)
+        for t in TOPICS:
+            _put_block(kb / "topics" / ("%s.md" % t.slug), render_topic(t, notes),
+                       "generated", t.name, "topics/%s.md" % t.slug, changed, warnings)
+        _put_block(kb / "index.md", render_index(notes, (kb / "baseline.md").is_file()),
+                   "generated", "Magpie knowledge base", "index.md", changed, warnings)
+    return RebuildReport(len(notes), changed, warnings)
+
+
+# ---------------------------------------------------------------- tracked entry points
+
+def _bucket(n: int) -> str:
+    return "0" if n == 0 else "1-9" if n < 10 else "10-49" if n < 50 else "50+"
+
+
+def rebuild_tracked(kb_dir, trigger: str) -> RebuildReport:
+    """rebuild(), recording the anonymous counts. Raises what rebuild raises."""
+    started = time.time()
+    try:
+        report = rebuild(kb_dir)
+    except KbLockTimeout:
+        track("kb_reindex_failed", {"trigger": trigger, "reason": "lock_timeout"})
+        raise
+    except (OSError, ValueError):
+        track("kb_reindex_failed", {"trigger": trigger, "reason": "write_error"})
+        raise
+    if any(w.startswith(("markers_broken:", "unreadable:")) for w in report.warnings):
+        track("kb_reindex_failed", {"trigger": trigger, "reason": "markers_broken"})
+    else:
+        track("kb_reindexed", {"trigger": trigger, "notes_bucket": _bucket(report.notes),
+                               "changed_count": len(report.changed),
+                               "duration_ms": int((time.time() - started) * 1000)})
+    return report
+
+
+def run_reindex(kb_dir, trigger: str, as_json: bool, stdout, stderr) -> int:
+    try:
+        report = rebuild_tracked(kb_dir, trigger)
+    except (KbLockTimeout, OSError, ValueError) as e:
+        code = "lock_timeout" if isinstance(e, KbLockTimeout) else "write_error"
+        if as_json and stdout is not None:
+            stdout.write(json.dumps({"error": code}) + "\n")
+        stderr.write("error: could not rebuild the pages (%s)\n" % code)
+        return 1
+    if as_json and stdout is not None:
+        stdout.write(json.dumps({"notes": report.notes, "changed": report.changed,
+                                 "warnings": report.warnings}, ensure_ascii=False) + "\n")
+    elif stdout is not None:
+        stdout.write("Rebuilt index and %d topic pages from %d notes (%d files changed)\n"
+                     % (len(TOPICS), report.notes, len(report.changed)))
+    for w in report.warnings:
+        stderr.write("warning: %s\n" % w)
+    return 0

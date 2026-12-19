@@ -168,19 +168,49 @@ survive a save.
   topics/
 ```
 
-The folder is created only when a note is filed. `index.md` and topic pages
-arrive in step 04, `baseline.md` in step 08. A note is never overwritten: a
+The folder is created only when a note is filed. `index.md` and
+`topics/<topic>.md` are rebuilt by `magpie reindex` and after every filing (see
+below); `baseline.md` arrives in step 08. A note is never overwritten: a
 name clash becomes `-2`, `-3`, up to `-99`.
 
 ## Note format
 
 Front matter between `---` lines with `title`, `source`, `kind`, `ingested`
 (ISO date) and `topics: [...]`; every string is a JSON double-quoted scalar.
-Then `# <title>`, a `**Topics:**` line of relative links, then the sections
-`## Summary`, `## Why it matters for our AI stack`, `## Key points`,
-`## Source details`, in that order. The five fixed topics:
+Then `# <title>`, then the sections `## Summary`,
+`## Why it matters for our AI stack`, `## Key points`, `## Source details`, in
+that order, and last the generated `magpie:topics` block (a `## Topics` list of
+relative links to the topic pages). The five fixed topics:
 `models-and-open-source-migration`, `costs-and-invoices`, `automation`,
 `skills-technical`, `skills-business`.
+
+## Pages, search and open (step 04)
+
+Generated text lives only between marker lines
+(`<!-- magpie:generated:start …` / `<!-- magpie:generated:end -->` on `index.md`
+and topic pages, `magpie:topics` in notes). Text above or below is the
+person's and is kept byte for byte; a page with broken markers is left alone
+and reported as warning `markers_broken:<path>`. The summary on a page is the
+front-matter `summary` key, else the first line of `## Summary` (200
+characters at most). The index lists the latest 20 notes.
+
+`magpie reindex [--kb DIR] [--json]` rebuilds `index.md`, the five topic pages
+and every note's topics block. Human form: `Rebuilt index and 5 topic pages
+from N notes (M files changed)`. `--json`: `{"notes": N, "changed": [...],
+"warnings": [...]}`. Exit 0; 1 with `{"error": "lock_timeout"|"write_error"}`.
+Filing an `ok` note runs the same rebuild; if it fails the result stays `ok`
+and carries warning `index_not_updated`.
+
+`magpie search <terms...> [--kb DIR] [--json] [--limit N]` is plain word
+matching: every term must appear (title and body; front matter and the topics
+block are not searched), best match count first, newest first on ties; notes
+and `baseline.md` only. Human form per hit: title, then the indented absolute
+path, then the indented first matching line. `--json`: `{"terms": [...],
+"results": [{"title", "path", "hits", "line"}]}` with `path` absolute. Exit 0
+with results, 1 with none (`No notes match.` on stderr), 2 with no terms.
+
+`magpie open [--kb DIR]` rebuilds the pages if `index.md` is missing, then runs
+`open <kb_dir>` (Finder). Exit 1 if `open` fails.
 
 ## Claude invocation
 

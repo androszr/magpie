@@ -1,4 +1,4 @@
-"""The one command: ingest | doctor | settings."""
+"""The one command: ingest | doctor | settings | reindex | search | open."""
 from __future__ import annotations
 
 import argparse
@@ -9,10 +9,15 @@ import time
 from magpie import doctor as doctor_mod
 from magpie import ingest as ingest_mod
 from magpie import settings as settings_mod
+from magpie import kb_index
+from magpie import search as search_mod
 from magpie import toolpath
 from magpie import tools as tools_mod
 from magpie.analytics import track
 from magpie.progress import Emitter, Result
+
+
+OPEN_RUNNER = tools_mod.default_runner
 
 
 class _Parser(argparse.ArgumentParser):
@@ -25,7 +30,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings}")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,open}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -44,7 +49,20 @@ def build_parser(stdout, stderr):
     setp.add_argument("key")
     setp.add_argument("value")
 
-    for sp in [ing, doc, st, get, setp]:
+    rei = sub.add_parser("reindex", help="rebuild the front page and topic pages")
+    rei.add_argument("--kb", default=None, help="knowledge-base folder")
+    rei.add_argument("--json", action="store_true")
+
+    sea = sub.add_parser("search", help="find notes by a few words")
+    sea.add_argument("terms", nargs="*")
+    sea.add_argument("--kb", default=None, help="knowledge-base folder")
+    sea.add_argument("--json", action="store_true")
+    sea.add_argument("--limit", type=int, default=20)
+
+    opn = sub.add_parser("open", help="open the knowledge base folder in Finder")
+    opn.add_argument("--kb", default=None, help="knowledge-base folder")
+
+    for sp in [ing, doc, st, get, setp, rei, sea, opn]:
         sp._stderr = stderr
     return p
 
@@ -117,6 +135,53 @@ def _cmd_fetch_video(args, stdout, stderr) -> int:
     return 1 if result.status == "failed" else 0
 
 
+def _kb_arg(args) -> str:
+    settings, _ = settings_mod.load()
+    return args.kb if args.kb else str(settings_mod.kb_dir(settings))
+
+
+def _cmd_reindex(args, stdout, stderr) -> int:
+    return kb_index.run_reindex(_kb_arg(args), "command", args.json, stdout, stderr)
+
+
+def _cmd_search(args, stdout, stderr) -> int:
+    if not args.terms or not " ".join(args.terms).split():
+        stderr.write("usage: magpie search <terms...> [--kb DIR] [--json] [--limit N]\n")
+        return 2
+    hits = search_mod.search(_kb_arg(args), args.terms, args.limit)
+    track("kb_searched", {"terms_count": len(" ".join(args.terms).split()),
+                          "results_count": len(hits), "json": bool(args.json)})
+    if args.json:
+        stdout.write(json.dumps({
+            "terms": " ".join(args.terms).split(),
+            "results": [{"title": h.title, "path": h.path, "hits": h.hits, "line": h.line}
+                        for h in hits]}, ensure_ascii=False) + "\n")
+    else:
+        for h in hits:
+            stdout.write("%s\n  %s\n  %s\n" % (h.title, h.path, h.line))
+        if not hits:
+            stderr.write("No notes match.\n")
+    return 0 if hits else 1
+
+
+def _cmd_open(args, stdout, stderr) -> int:
+    kb_dir = _kb_arg(args)
+    from pathlib import Path
+    Path(kb_dir).mkdir(parents=True, exist_ok=True)
+    if not (Path(kb_dir) / "index.md").is_file():
+        kb_index.run_reindex(kb_dir, "open", False, None, stderr)
+    try:
+        r = OPEN_RUNNER(["open", kb_dir])
+    except Exception as e:
+        stderr.write("error: could not open the folder (%s)\n" % type(e).__name__)
+        return 1
+    if r.returncode != 0:
+        stderr.write("error: Finder could not open %s\n" % kb_dir)
+        return 1
+    track("kb_opened", {})
+    return 0
+
+
 def _cmd_settings(args, stdout, stderr) -> int:
     settings, warnings = settings_mod.load()
     for w in warnings:
@@ -165,6 +230,12 @@ def main(argv=None, stdout=None, stderr=None) -> int:
             return _cmd_doctor(args, stdout, stderr)
         if args.command == "fetch-video":
             return _cmd_fetch_video(args, stdout, stderr)
+        if args.command == "reindex":
+            return _cmd_reindex(args, stdout, stderr)
+        if args.command == "search":
+            return _cmd_search(args, stdout, stderr)
+        if args.command == "open":
+            return _cmd_open(args, stdout, stderr)
         return _cmd_settings(args, stdout, stderr)
     except Exception:
         import traceback
