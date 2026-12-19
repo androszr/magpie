@@ -5,9 +5,16 @@ the knowledge base) that holds a CLAUDE.md and the `magpie-kb` skill. Claude is
 started in auto permission mode with the knowledge base added as a working
 folder. Every launch rewrites the workspace's managed files, so they follow the
 current knowledge base and the current pipeline path.
+
+The knowledge base is added through the workspace's `.claude/settings.json`
+(`permissions.additionalDirectories`), never `--add-dir`: Claude Code asks
+"Is this a directory you trust?" about an `--add-dir` folder on every launch,
+because that answer lasts one session, while trust in the workspace, and so in
+the folders its settings add, is remembered after the first Yes.
 """
 from __future__ import annotations
 
+import json
 import os
 import shlex
 from pathlib import Path
@@ -100,15 +107,20 @@ asks for that exact change.
 """.format(kb=kb_dir, bin=magpie_bin, skill=SKILL_NAME)
 
 
-def launch_script(workspace: str, kb_dir: str, claude: str) -> str:
+def launch_script(workspace: str, claude: str) -> str:
     q = shlex.quote
     return """#!/bin/bash
 # Written by `magpie terminal`; rewritten on every launch.
 cd {ws} || exit 1
 unset ANTHROPIC_API_KEY
 clear
-exec {claude} --permission-mode auto --add-dir {kb}
-""".format(ws=q(workspace), claude=q(claude), kb=q(kb_dir))
+exec {claude} --permission-mode auto
+""".format(ws=q(workspace), claude=q(claude))
+
+
+def settings_json(kb_dir: str) -> str:
+    """The workspace's project settings: the knowledge base as a working folder."""
+    return json.dumps({"permissions": {"additionalDirectories": [kb_dir]}}, indent=2) + "\n"
 
 
 def _write(path: Path, text: str, mode: Optional[int] = None) -> None:
@@ -127,6 +139,7 @@ def prepare(kb_dir: str, claude: str, workspace: Optional[Path] = None,
     bin_path = magpie_bin if magpie_bin is not None else shlex.quote(str(BIN))
     _write(ws / "CLAUDE.md", claude_md(kb_dir, bin_path))
     _write(ws / ".claude" / "skills" / SKILL_NAME / "SKILL.md", skill_md(kb_dir, bin_path))
+    _write(ws / ".claude" / "settings.json", settings_json(kb_dir))
     script = ws / SCRIPT_NAME
-    _write(script, launch_script(str(ws), kb_dir, claude), mode=0o755)
+    _write(script, launch_script(str(ws), claude), mode=0o755)
     return script

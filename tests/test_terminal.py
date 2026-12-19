@@ -48,7 +48,9 @@ class PrepareTests(TerminalBase):
         self.assertTrue(os.stat(script).st_mode & stat.S_IXUSR)
         body = script.read_text()
         self.assertIn("--permission-mode auto", body)
-        self.assertIn("--add-dir '%s'" % self.kb, body)
+        self.assertNotIn("--add-dir", body)
+        settings = json.loads((self.ws / ".claude" / "settings.json").read_text())
+        self.assertEqual(settings, {"permissions": {"additionalDirectories": [self.kb]}})
         self.assertIn("/opt/bin/claude", body)
         self.assertIn("unset ANTHROPIC_API_KEY", body)
         self.assertIn("cd %s" % self.ws, body)
@@ -68,6 +70,8 @@ class PrepareTests(TerminalBase):
         skill = (self.ws / ".claude" / "skills" / "magpie-kb" / "SKILL.md").read_text()
         self.assertIn(other, skill)
         self.assertNotIn(self.kb + "`", skill)
+        settings = json.loads((self.ws / ".claude" / "settings.json").read_text())
+        self.assertEqual(settings["permissions"]["additionalDirectories"], [other])
         self.assertEqual(sorted(p.name for p in self.ws.iterdir()),
                          [".claude", "CLAUDE.md", "open-claude.command"])
 

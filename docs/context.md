@@ -205,9 +205,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   "Ask in Terminal" (⌘T in the popover) runs `magpie terminal` (`magpie.terminal`, 2026-12-19):
   it rewrites a small workspace at `<settings folder>/terminal` (a `CLAUDE.md` and the
   `magpie-kb` skill, which searches through `bin/magpie search --json` and reads `index.md`,
-  topic pages, notes and transcripts), writes `open-claude.command` and opens it with
-  `open -a Terminal`. The script starts `claude --permission-mode auto --add-dir <kb>` with
-  `ANTHROPIC_API_KEY` unset. Nothing is written into the knowledge base except the index a
+  topic pages, notes and transcripts, and `.claude/settings.json` naming the knowledge base in
+  `permissions.additionalDirectories`), writes `open-claude.command` and opens it with
+  `open -a Terminal`. The script starts `claude --permission-mode auto` with
+  `ANTHROPIC_API_KEY` unset. Never `--add-dir <kb>`: Claude Code asks whether to trust an
+  `--add-dir` folder on every launch, while the workspace's trust, which covers the folders its
+  settings add, is remembered after the first Yes. Nothing is written into the knowledge base except the index a
   first run builds.
   Liquid Glass popover (2026-12-19, design C of the Dark Army canvas "Magpie — Liquid
   Glass proposals"): on macOS 26+ the panel is `glassEffect(.regular.tint(accent))`
