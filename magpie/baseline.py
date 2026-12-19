@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from magpie import kb_index, prompts
+from magpie import frames as frames_mod
 from magpie import video as video_mod
 from magpie.analytics import track
 from magpie.claude import ClaudeError, SubprocessClaude
@@ -67,7 +68,7 @@ class Material(NamedTuple):
 
 
 def material_from_prepared(p) -> Material:
-    return Material(list(p.segments), [(f.name, f.t) for f in p.frames], p.frames_dir, p.duration)
+    return Material(list(p.segments), [(f.name, f.t) for f in frames_mod.look_frames(p.frames)], p.frames_dir, p.duration)
 
 
 # ------------------------------------------------------------------ prompt

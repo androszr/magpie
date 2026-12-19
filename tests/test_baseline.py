@@ -134,9 +134,9 @@ class FrameCutterTests(unittest.TestCase):
     def test_downscale_and_cap(self):
         argv = frames.build_ffmpeg_args("ffmpeg", "v.mp4", "/f")
         self.assertTrue(any("scale=" in a for a in argv))
-        self.assertLessEqual(frames.MAX_FRAMES, 60)
-        self.assertLessEqual(len(frames.thin_evenly(list(range(200)), frames.MAX_FRAMES)),
-                             frames.MAX_FRAMES)
+        self.assertLessEqual(frames.LOOK_FRAMES, 60)
+        cut = [frames.Frame("f_%04d.jpg" % i, float(i)) for i in range(200)]
+        self.assertLessEqual(len(frames.look_frames(cut)), frames.LOOK_FRAMES)
 
 
 class RunTests(Base):

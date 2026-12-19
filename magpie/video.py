@@ -218,7 +218,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
 
         # -- understanding
         stage = "understanding"
-        emitter.progress("understanding", "reading the words and looking at %d frames" % len(frame_list))
+        look = frames_mod.look_frames(frame_list)
+        emitter.progress("understanding", "reading the words and looking at %d frames" % len(look))
         meta = {"title": metadata.get("title") or Path(video).stem,
                 "channel": metadata.get("channel"), "published": metadata.get("published"),
                 "duration": tr.fmt_time(info.duration) if info.duration else None}
@@ -228,7 +229,7 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             context, chunk_count, more = _context(segments, claude, description, emitter, after)
             warnings.extend(more)
             u = understand_mod.understand_video(
-                context, meta, [(f.name, tr.fmt_time(f.t)) for f in frame_list], frames_dir,
+                context, meta, [(f.name, tr.fmt_time(f.t)) for f in look], frames_dir,
                 claude=claude, known_names=entities.known_names(kb_dir),
                 baseline_text=entities.read_baseline(kb_dir))
         except understand_mod.UnderstandError as e:
@@ -261,7 +262,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         if duration_text:
             details.append("Duration: %s" % duration_text)
         details.extend(str(d) for d in (extra_details or []))
-        details.append("Looked at %d key frames, %d described" % (len(frame_list), len(observations)))
+        details.append("Looked at %d of %d key frames, %d described" % (len(look), len(frame_list),
+                                                                       len(observations)))
         details.append("Words from: %s" % {"mw": "local transcription", "captions": "the video's captions",
                                            "none": "nothing (no spoken words found)"}[source_of])
         if chunk_count > 1:

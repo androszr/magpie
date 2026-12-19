@@ -14,10 +14,10 @@ class ArgsTests(unittest.TestCase):
     def test_ffmpeg_args_one_filter_element(self):
         argv = frames.build_ffmpeg_args("/x/ffmpeg", "v.mp4", "/w/frames")
         filt = argv[argv.index("-vf") + 1]
-        self.assertIn("scale='min(1280,iw)':-2", filt)
-        self.assertIn("gt(scene,0.3)", filt)
-        self.assertIn("gte(t-prev_selected_t,30)", filt)
-        self.assertTrue(filt.endswith("showinfo"))
+        self.assertIn("scale='min(1568,iw)':-2", filt)
+        self.assertIn("gt(scene,0.1)*gte(t-prev_selected_t,1)", filt)
+        self.assertIn("gte(t-prev_selected_t,15)", filt)
+        self.assertTrue(filt.endswith("mpdecimate,showinfo"))
         self.assertEqual(argv[argv.index("-fps_mode") + 1], "vfr")
         self.assertEqual(argv[-1], "/w/frames/f_%04d.jpg")
         self.assertEqual(sum(1 for a in argv if "scene" in a), 1)
@@ -26,8 +26,8 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-protocol_whitelist") + 1], "file")
 
     def test_constants(self):
-        self.assertEqual((frames.SCENE_THRESHOLD, frames.FLOOR_SECONDS, frames.MAX_FRAMES),
-                         (0.3, 30, 24))
+        self.assertEqual((frames.SCENE_THRESHOLD, frames.FLOOR_SECONDS, frames.MIN_FRAMES,
+                          frames.MAX_FRAMES, frames.LOOK_FRAMES), (0.1, 15, 120, 1200, 48))
 
 
 class ShowinfoTests(unittest.TestCase):
@@ -56,10 +56,10 @@ class ThinTests(unittest.TestCase):
         self.assertEqual((out[0], out[-1]), (0, 39))
         self.assertEqual(out, sorted(set(out)))
 
-    def test_thumbnail_pick_caps_at_six_and_takes_cited_only(self):
-        cited = ["f_%04d.jpg" % i for i in range(1, 13)] + ["f_0003.jpg"]
+    def test_thumbnail_pick_caps_and_takes_cited_only(self):
+        cited = ["f_%04d.jpg" % i for i in range(1, 31)] + ["f_0003.jpg"]
         pick = frames.pick_thumbnails(cited)
-        self.assertEqual(len(pick), 6)
+        self.assertEqual(len(pick), frames.MAX_THUMBNAILS)
         self.assertTrue(set(pick) <= set(cited))
         self.assertEqual(frames.pick_thumbnails(["f_0002.jpg", "f_0002.jpg"]), ["f_0002.jpg"])
         self.assertEqual(frames.pick_thumbnails([]), [])
@@ -112,11 +112,49 @@ class ProbeAndCutTests(unittest.TestCase):
         self.assertEqual(cm.exception.reason, "frames_failed")
 
     def test_over_the_cap_thins_and_deletes_files(self):
-        names = ["f_%04d.jpg" % i for i in range(1, 41)]
-        stderr = "\n".join("[Parsed_showinfo_2 @ 0x1] n: %d pts_time:%d.5" % (i, i) for i in range(40))
+        names = ["f_%04d.jpg" % i for i in range(1, 151)]
+        stderr = "\n".join("[Parsed_showinfo_2 @ 0x1] n: %d pts_time:%d.5" % (i, i) for i in range(150))
         fd, got = self._cut(names, stderr)
-        self.assertEqual(len(got), 24)
+        self.assertEqual(len(got), frames.MIN_FRAMES)  # 150 s may keep 120
         self.assertEqual(sorted(os.listdir(fd)), sorted(f.name for f in got))
+
+
+
+class CapTests(unittest.TestCase):
+    def test_the_cap_grows_with_the_video(self):
+        self.assertEqual(frames.frame_cap(0), frames.MIN_FRAMES)
+        self.assertEqual(frames.frame_cap(20 * 60), 200)
+        self.assertEqual(frames.frame_cap(23 * 60 + 1), 231)
+        self.assertEqual(frames.frame_cap(10 * 60 * 60), frames.MAX_FRAMES)
+
+    def test_a_busy_video_loses_backup_pictures_before_slide_changes(self):
+        F = frames.Frame
+        cut = [F("first", 0.0)]
+        t = 0.0
+        for i in range(10):
+            t += 3.3
+            cut.append(F("c%d" % i, t))
+            t += 15.0
+            cut.append(F("b%d" % i, t))
+        t += 2.0
+        cut.append(F("last", t))
+        kept = [f.name for f in frames.thin_for_cap(cut, 16)]
+        self.assertEqual(len(kept), 16)
+        self.assertTrue(all("c%d" % i in kept for i in range(10)))
+        self.assertEqual((kept[0], kept[-1]), ("first", "last"))
+        self.assertEqual(frames.thin_for_cap(cut, 100), cut)
+        few = frames.thin_for_cap(cut, 5)
+        self.assertEqual(len(few), 5)
+        self.assertFalse(any(f.name.startswith("b") for f in few))
+
+    def test_a_backup_picture_is_told_from_a_change(self):
+        self.assertTrue(frames.is_floor_pick(10.0, 25.0) and frames.is_floor_pick(10.0, 40.04))
+        self.assertFalse(frames.is_floor_pick(10.0, 13.3) or frames.is_floor_pick(10.0, 31.0))
+
+    def test_claude_is_offered_at_most_look_frames(self):
+        cut = [frames.Frame("f_%04d.jpg" % i, i * 4.0) for i in range(200)]
+        self.assertEqual(len(frames.look_frames(cut)), frames.LOOK_FRAMES)
+        self.assertEqual(frames.look_frames(cut[:10]), cut[:10])
 
 
 if __name__ == "__main__":
