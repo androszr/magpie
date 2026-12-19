@@ -143,6 +143,15 @@ def scrub(text: str) -> str:
     return "\n".join(kept[-40:])
 
 
+def captions_refused(text: str) -> bool:
+    """YouTube answered the subtitle request (only) with 429: the video itself may still come."""
+    # One line must name both: a "subtitle" line and a 429 elsewhere is not a caption refusal.
+    for line in (text or "").lower().splitlines():
+        if "subtitle" in line and ("http error 429" in line or "too many requests" in line):
+            return True
+    return False
+
+
 def classify(stderr_text: str) -> Reason:
     low = (stderr_text or "").lower()
     for reason, needles in _PATTERNS:
@@ -170,14 +179,16 @@ def normalize_browser(browser: Any):
 # --------------------------------------------------------------------- argv
 
 def build_ytdlp_args(ytdlp_path: str, video_id: str, work_dir: Any, browser: Optional[str],
-                     captions_only: bool, extra_args=()) -> List[str]:
+                     captions_only: bool, extra_args=(), captions: bool = True) -> List[str]:
     args = [ytdlp_path, "--ignore-config", "--no-playlist", "--no-progress", "--newline"]
     if browser is not None:
         args += ["--cookies-from-browser", normalize_browser(browser)[0]]
-    args += ["--socket-timeout", "30", "--retries", "3", "--fragment-retries", "3",
-             "--write-info-json", "--write-subs", "--write-auto-subs",
-             "--sub-langs", "en,en-orig,.*-orig,-live_chat", "--sub-format", "vtt/best",
-             "--sleep-subtitles", "2", "-o", "%s/%%(id)s.%%(ext)s" % str(work_dir).replace("%", "%%")]
+    args += ["--socket-timeout", "30", "--retries", "3", "--fragment-retries", "3", "--write-info-json"]
+    if captions or captions_only:
+        args += ["--write-subs", "--write-auto-subs",
+                 "--sub-langs", "en,en-orig,.*-orig,-live_chat", "--sub-format", "vtt/best",
+                 "--sleep-subtitles", "2"]
+    args += ["-o", "%s/%%(id)s.%%(ext)s" % str(work_dir).replace("%", "%%")]
     if captions_only:
         args += ["--skip-download"]
     else:
@@ -473,10 +484,10 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                               sleep=sleep, wall=wall):
                 work = Path(tempfile.mkdtemp(prefix=".work-%s-" % video_id, dir=str(out_dir)))
 
-                def attempt(captions_only: bool, with_browser: bool):
+                def attempt(captions_only: bool, with_browser: bool, captions: bool = True):
                     argv = build_ytdlp_args(ytdlp, video_id, work,
                                             browser if with_browser else None,
-                                            captions_only, extra)
+                                            captions_only, extra, captions=captions)
                     try:
                         proc = runner(argv, timeout=RUN_TIMEOUT_S, env=env)
                     except tools_mod.TimeoutExpired:
@@ -489,6 +500,21 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                 seen_cookies = max(seen_cookies, cookies_extracted(text))
                 output_tail = text
                 video, captions, info_path, info = _collect(work, out_dir, video_id, True)
+                first_text, retried = text, False
+                if video is None and code != 127 and captions_refused(text):
+                    retried = True
+                    # A refused caption request aborts the whole download, yet the voice is
+                    # transcribed here anyway: fetch the video alone, signed in, before anything else.
+                    warnings.append("captions_refused")
+                    _clear(work)
+                    code, text = attempt(False, True, captions=False)
+                    seen_cookies = max(seen_cookies, cookies_extracted(text))
+                    output_tail = output_tail + "\n" + text
+                    video, captions2, info_path2, info2 = _collect(work, out_dir, video_id, True)
+                    # Keep what the first attempt already saved when the retry brings none.
+                    if info_path2 is not None:
+                        info_path, info = info_path2, info2
+                    captions = captions2 or captions
                 if video is not None:
                     result.status = "video"
                     if code != 0:
@@ -498,6 +524,9 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                         _fail(result, Reason.tool_missing)
                         return
                     reason = classify(text)
+                    if retried and reason not in _FALLBACK_REASONS:
+                        # The retry's own words may say nothing useful: keep the first attempt's cause.
+                        reason = classify(first_text)
                     if reason is Reason.unknown and code == 0:
                         warnings.append("no_video_file")
                     result.reason = reason.value
@@ -563,4 +592,5 @@ def _track(result: DownloadResult, duration_ms: int) -> None:
         "height_bucket": _height_bucket(result.info) if result.status == "video" else "none",
         "duration_ms": duration_ms,
         "fell_back": result.status == "captions_only",
+        "captions_refused": "captions_refused" in result.warnings,
     })

@@ -96,5 +96,32 @@ class WriteTests(unittest.TestCase):
             self.assertEqual(names, ["notes", "topics"])
 
 
+class SidecarTests(unittest.TestCase):
+    def write(self, **block):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        p = kb.write_note(d, make_note(kind="video", video=kb.VideoBlock("01:00", **block)))
+        side = p.with_name(p.stem + kb.TRANSCRIPT_SUFFIX)
+        return p, side
+
+    def test_transcript_and_slides_share_the_page(self):
+        p, side = self.write(transcript="[00:01] hi", slides="[00:00] f_0001.jpg \u2014 Title: words")
+        text = side.read_text(encoding="utf-8")
+        self.assertIn("[00:01] hi\n\n## On screen\n\n[00:00] f_0001.jpg", text)
+        self.assertIn("transcript: ", p.read_text(encoding="utf-8"))
+
+    def test_slides_only_still_write_the_page_and_the_link(self):
+        p, side = self.write(slides="[00:00] f_0001.jpg \u2014 Title: words")
+        text = side.read_text(encoding="utf-8")
+        self.assertIn("No spoken words were found.", text)
+        self.assertIn("## On screen", text)
+        self.assertIn("[full transcript](%s)" % side.name, p.read_text(encoding="utf-8"))
+
+    def test_neither_writes_no_page(self):
+        p, side = self.write()
+        self.assertFalse(side.exists())
+        self.assertNotIn("transcript:", p.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -114,17 +114,28 @@ Another existing file type is `unsupported_input`; a missing file is `not_found`
 - Warnings: `no_audio` (no sound track, frames only), `no_speech`,
   `transcript_from_captions`, `transcript_truncated` (more than 8 pieces of
   about 40,000 characters: only the first 8 are read), `visual_note_unknown_frame`,
-  `no_visual_notes`.
+  `no_visual_notes`, `slides_partly_read` (some pictures could not be read; their
+  slides are missing from the record), `slides_truncated` (the slide record passed
+  to the final call was over 200,000 characters: the last slides went by time only),
+  `frames_thinned` (ffmpeg cut more pictures than the cap allows).
 
-Frames: ffmpeg scene detection (`gt(scene,0.3)`) plus one every 30 s, at most 24
-(thinned evenly, first and last kept). Claude may Read only that folder
-(`--tools Read --add-dir <frames>`), names frames by file name, and code
+Frames: ffmpeg scene detection on a small change (`gt(scene,0.1)`, at most one a
+second), `mpdecimate` to drop a repeat of the same picture, and a backup picture
+every 15 s, 1568 px wide. The cap grows with the video (`frame_cap`: ten a minute,
+never fewer than 120, never more than 1,200); over it the 15-second backup
+pictures go first, slide changes last (first and last picture always kept). Every
+kept picture is then read by Claude in batches of 30 (`--tools Read --add-dir
+<frames>`, at most 40 calls per video) beside the transcript lines of the same
+time, and the words on each slide are written down. The final note call gets that
+slide record, no tools and no folder; it names frames by file name, and code
 supplies each time. A transcript up to 60,000 characters goes in one pass;
 longer ones are summarised piece by piece first. The note gains `## What the
 video shows`, front-matter `kind: video`, `duration`, `transcript`, up to 6
 thumbnails in `notes/<stem>-frames/` and the page `notes/<stem>.transcript.md`
-(never indexed as a note). `captions` (SRT/VTT text or segments) is the fallback
-when there is no sound or `mw` fails.
+(never indexed as a note). That page ends with `## On screen`: one line per
+picture, `[mm:ss] f_0001.jpg — <title>: <the slide's words>`; it is written when
+there is a transcript or a slide record. `captions` (SRT/VTT text or segments) is the
+fallback when there is no sound or `mw` fails.
 
 ## YouTube link ingest (step 07)
 
@@ -235,7 +246,11 @@ duration, height and similar; never formats, headers or cookies), `reason`,
 `not_a_video`, `unknown`; on `captions_only` it is the refusal that forced the
 fallback and the warning `video_not_downloaded` is present. Other warnings:
 `ytdlp_update_failed`, `browser_setting_invalid`, `ffmpeg_missing`,
-`cookies_stale`, `cookies_not_read`, `ytdlp_nonzero_exit`, `no_video_file`.
+`cookies_stale`, `cookies_not_read`, `ytdlp_nonzero_exit`, `no_video_file`,
+`captions_refused`: YouTube answered the subtitle request with 429 and no video came, so
+the video is fetched again at once, signed in, without `--write-subs` (the caption
+files and `--sleep-subtitles` are left out); only if that also yields no video does
+the captions-only fallback run. The plain `rate_limited` refusal does not trigger it.
 Step 07 maps `failed` reasons into the ingest `error` field. The hidden command
 `magpie fetch-video <url> --out DIR [--json]` (absent from `--help`) prints it;
 exit 0 for `video` and `captions_only`, 1 for `failed`, 2 for a bad link.

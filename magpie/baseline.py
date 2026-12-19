@@ -25,6 +25,7 @@ from magpie.progress import Result
 from magpie.topics import TOPIC_SLUGS
 from magpie import toolpath
 from magpie import transcribe as tr
+from magpie import understand as understand_mod
 
 KIND = "video"
 CLAUDE_TIMEOUT = 1800
@@ -64,10 +65,12 @@ class Material(NamedTuple):
     frames: List[Tuple[str, float]]   # (file name, seconds)
     frames_dir: str
     duration: float
+    slides: Tuple = ()       # understand.SlideEntry per picture that was written down
 
 
 def material_from_prepared(p) -> Material:
-    return Material(list(p.segments), [(f.name, f.t) for f in p.frames], p.frames_dir, p.duration)
+    return Material(list(p.segments), [(f.name, f.t) for f in p.frames], p.frames_dir, p.duration,
+                    tuple(getattr(p, "slides", ()) or ()))
 
 
 # ------------------------------------------------------------------ prompt
@@ -81,12 +84,23 @@ def build_prompt(material: Material, mission_text: str, error: str = "") -> str:
         note = "\n(transcript cut here: it was longer)"
     topics = "\n".join("  - %s" % t for t in TOPIC_SLUGS)
     hours = material.duration >= 3600
-    frames = "\n".join("  - %s at %s  %s/%s" % (n, tr.fmt_time(t, hours),
-                                                  material.frames_dir.rstrip("/"), n)
-                       for n, t in material.frames) or "  (no frames)"
+    by_name = {e.frame: e for e in material.slides}
+    frame_lines, size = [], 0
+    for n, t in material.frames:
+        e = by_name.get(n)
+        if e is None:
+            what = "not read"
+        elif size > understand_mod.SLIDE_RECORD_MAX_CHARS:
+            what = "see the transcript page"
+        else:
+            what = understand_mod.defang_markers(e.title + (": " + e.text if e.text and e.title else e.text))
+        line = "  - %s at %s \u2014 %s" % (n, tr.fmt_time(t, hours), what)
+        size += len(line) + 1
+        frame_lines.append(line)
+    frames = "\n".join(frame_lines) or "  (no frames)"
     out = (mission_text.rstrip() + "\n\nThe five topic slugs:\n" + topics + "\n\n"
            + prompts.load("baseline.md").rstrip()
-           + "\n\nVideo length: %s\n\nThe key frames you may Read (file name, time, full path):\n%s\n\n"
+           + "\n\nVideo length: %s\n\nThe key frames, each looked at and written down (file name, time, what is on it):\n%s\n\n"
            % (tr.fmt_time(material.duration, hours), frames)
            + "<<<TRANSCRIPT_START>>>\n" + (transcript or "(no spoken words)") + note
            + "\n<<<TRANSCRIPT_END>>>\n")
@@ -340,8 +354,7 @@ def _run(path, kb_dir, force, emit, state, fail, finish, *, settings, runner, cl
             prompt = build_prompt(material, mission, error)
             with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
                 try:
-                    res = claude.run(prompt, add_dirs=[material.frames_dir],
-                                     timeout=CLAUDE_TIMEOUT, cwd=cwd)
+                    res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
                 except ClaudeError:
                     out["error"] = "claude_failed"
                     return

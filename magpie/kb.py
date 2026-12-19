@@ -43,6 +43,11 @@ class VideoBlock:
     observations: List[Tuple[str, str, str]] = field(default_factory=list)  # (mm:ss, frame, text)
     thumbs: Dict[str, str] = field(default_factory=dict)  # frame name -> picture file to copy in
     transcript: Optional[str] = None  # rendered "[mm:ss] text" lines; None when there is none
+    slides: Optional[str] = None  # rendered slide record ("[mm:ss] f_0001.jpg \u2014 title: text" lines)
+
+    @property
+    def has_sidecar(self) -> bool:
+        return self.transcript is not None or bool(self.slides)
 
 
 @dataclass
@@ -119,7 +124,7 @@ def render_note(note: Note, stem: str = "") -> str:
     ]
     if v is not None and v.duration and "duration" not in extra:
         head.append("duration: %s" % _q(v.duration))
-    if v is not None and v.transcript is not None:
+    if v is not None and v.has_sidecar:
         head.append("transcript: %s" % _q(stem + TRANSCRIPT_SUFFIX))
     head += _extra_lines(extra)
     banner = ["%s" % note.banner.strip(), ""] if note.banner and note.banner.strip() else []
@@ -150,7 +155,7 @@ def render_note(note: Note, stem: str = "") -> str:
                 lines.append("  ![%s](%s-frames/%s)" % (t, stem, frame))
     lines += ["", "## Source details", ""]
     details = list(note.source_details)
-    if v is not None and v.transcript is not None:
+    if v is not None and v.has_sidecar:
         details.insert(0, "Transcript: [full transcript](%s%s)" % (stem, TRANSCRIPT_SUFFIX))
     lines += ["- %s" % d for d in details]
     body = "\n".join(lines) + "\n"
@@ -193,10 +198,13 @@ def _write_video_note(kb_dir, note: Note, base: str) -> Path:
         made = []
         made_frames = False
         try:
-            if v.transcript is not None:
+            if v.has_sidecar:
+                body = v.transcript if v.transcript is not None else "No spoken words were found."
+                if v.slides:
+                    body += "\n\n## On screen\n\n" + v.slides
                 with open(str(side), "x", encoding="utf-8") as fh:
                     fh.write("# Transcript: %s\n\n[Back to the note](%s.md)\n\n%s\n"
-                             % (note.title, stem, v.transcript))
+                             % (note.title, stem, body))
                 made.append(side)
             if v.thumbs:
                 frames.mkdir()
