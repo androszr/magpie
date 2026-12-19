@@ -214,6 +214,18 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `.work-<id>-<random>` folder per run (Magpie's own stale ones, older than a slot wait plus two runs, are swept); its raw info JSON is never kept, only an allow-listed
   `<id>.info.json`. On a refusal it falls back to captions + description. The
   hidden `magpie fetch-video` command exercises it.
+- Knowledge base shape (plan `goals/2026-12-19-magpie-foundation/plans/04-kb-shape.md`,
+  2026-12-19, slug `kb-shape`): `magpie.topics` is the one list of the five
+  topics; `magpie.kb_index` rebuilds `index.md`, `topics/<topic>.md` and each
+  note's topics block from the notes' front matter (plain code, no AI, no
+  network), under an `fcntl` lock, after every filed note (`run_ingest`) and on
+  `magpie reindex`; `magpie.search` is plain word matching (`magpie search`);
+  `magpie open` opens the folder in Finder. Decision: the generated part of
+  every page sits between `<!-- magpie:generated:start` and
+  `<!-- magpie:generated:end` marker lines (`magpie:topics` in notes); only that
+  block is rewritten, text above and below is the person's, and a page with
+  broken markers is left alone with a `markers_broken` warning. Summaries come
+  from front-matter `summary`, else the first `## Summary` line (200 chars).
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain

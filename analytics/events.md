@@ -26,3 +26,7 @@ Never the URL, path, title or note text.
 | `menubar_ingest_finished` | a panel job's result is `ok` | `kind` article\|video\|other, `duration_ms`, `warnings_count` | How often does a panel ingest end in a note? | `live` |
 | `menubar_ingest_failed` | a panel job fails | `reason` (pipeline reason, or launch_failed\|pipeline_missing\|no_result\|bad_usage\|crashed\|interrupted\|unknown), `duration_ms` | Why do panel ingests fail? | `live` |
 | `menubar_note_opened` | "Open note" pressed and the note exists | `kind` | Do people go straight to the note? | `live` |
+| `kb_reindexed` | the index and topic pages were rebuilt | `trigger` ingest\|command\|open, `notes_bucket` 0\|1-9\|10-49\|50+, `changed_count`, `duration_ms` | Is the automatic rebuild running, and how much does it touch? | `live` |
+| `kb_reindex_failed` | a rebuild raised or left a page untouched | `trigger`, `reason` lock_timeout\|write_error\|markers_broken | Does the rebuild ever fail? | `live` |
+| `kb_searched` | `magpie search` runs | `terms_count`, `results_count`, `json` bool | Does search find things? | `live` |
+| `kb_opened` | `magpie open` opened the folder | none | Is the folder visited at all? | `live` |
