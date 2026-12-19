@@ -25,7 +25,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -46,6 +46,16 @@ def build_parser(stdout, stderr):
 
     for sp in [ing, doc, st, get, setp]:
         sp._stderr = stderr
+    return p
+
+
+def build_fetch_parser(stderr):
+    """The hidden debugging command's own parser, so the main parser never names it."""
+    p = _Parser(prog="magpie fetch-video")
+    p._stderr = stderr
+    p.add_argument("url")
+    p.add_argument("--out", required=True)
+    p.add_argument("--json", action="store_true")
     return p
 
 
@@ -82,6 +92,31 @@ def _cmd_doctor(args, stdout, stderr) -> int:
     return code
 
 
+def _cmd_fetch_video(args, stdout, stderr) -> int:
+    from magpie import youtube
+    settings, warnings = settings_mod.load()
+    try:
+        result = youtube.download(args.url, args.out, settings=settings)
+    except ValueError:
+        stderr.write("error: not a single YouTube video link (not_a_video)\n")
+        return 2
+    result.warnings = list(warnings) + list(result.warnings)
+    if args.json:
+        stdout.write(json.dumps(result.to_dict(), ensure_ascii=False) + "\n")
+    else:
+        stderr.write("status: %s%s; sign-in read: %s\n" % (
+            result.status, " (%s)" % result.reason if result.reason else "",
+            "yes" if result.cookies_read else "no"))
+        for w in result.warnings:
+            stderr.write("warning: %s\n" % w)
+        if result.hint:
+            stderr.write("hint: %s\n" % result.hint)
+        path = result.video_path or result.info_path
+        if path:
+            stdout.write(str(path) + "\n")
+    return 1 if result.status == "failed" else 0
+
+
 def _cmd_settings(args, stdout, stderr) -> int:
     settings, warnings = settings_mod.load()
     for w in warnings:
@@ -110,8 +145,14 @@ def main(argv=None, stdout=None, stderr=None) -> int:
     stdout = stdout if stdout is not None else sys.stdout
     stderr = stderr if stderr is not None else sys.stderr
     parser = build_parser(stdout, stderr)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    hidden = bool(raw) and raw[0] == "fetch-video"
     try:
-        args = parser.parse_args(argv)
+        if hidden:
+            args = build_fetch_parser(stderr).parse_args(raw[1:])
+            args.command = "fetch-video"
+        else:
+            args = parser.parse_args(raw)
     except SystemExit as e:
         return e.code if isinstance(e.code, int) else 2
     if args.command is None:
@@ -122,6 +163,8 @@ def main(argv=None, stdout=None, stderr=None) -> int:
             return _cmd_ingest(args, stdout, stderr)
         if args.command == "doctor":
             return _cmd_doctor(args, stdout, stderr)
+        if args.command == "fetch-video":
+            return _cmd_fetch_video(args, stdout, stderr)
         return _cmd_settings(args, stdout, stderr)
     except Exception:
         import traceback
