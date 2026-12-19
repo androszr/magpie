@@ -1,0 +1,7 @@
+{"event":"progress","stage":"queued","message":"Queued"}
+{"event":"progress","stage":"fetching","message":"Fetching the page"}
+{"event":"progress","stage":"extracting","message":"Extracting the text"}
+{"event":"progress","stage":"understanding","message":"Asking Claude"}
+{"event":"progress","stage":"filing","message":"Filing the note"}
+{"event":"progress","stage":"done","message":"Done"}
+{"event":"result","status":"ok","note_path":"/tmp/kb/notes/2026-12-19-an-article.md","title":"An article","kind":"article","warnings":[],"error":null}
