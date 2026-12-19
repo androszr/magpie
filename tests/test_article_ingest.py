@@ -206,15 +206,13 @@ class FailureTests(Base):
 
 
 class RoutingTests(Base):
-    def test_video_and_file_inputs_are_not_implemented_and_never_fetch(self):
+    def test_youtube_links_are_not_implemented_and_never_fetch(self):
         f = Fetcher(page_of("simple.html"))
         self.wire(f, FakeClaude(GOOD))
-        clip = Path(self.dir) / "clip.mp4"
-        clip.write_bytes(b"")
         sources = ["https://%s/watch?v=abc" % h for h in (
             "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
             "youtube-nocookie.com", "www.youtube-nocookie.com")]
-        sources += ["https://youtu.be/abc", str(clip)]
+        sources += ["https://youtu.be/abc"]
         for src in sources:
             with self.subTest(src):
                 code, out, _ = run("ingest", src, "--kb", self.kb, "--json")

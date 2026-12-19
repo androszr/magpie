@@ -183,7 +183,8 @@ def list_notes(kb_dir) -> List[NoteMeta]:
     folder = Path(kb_dir) / "notes"
     if not folder.is_dir():
         return []
-    notes = [read_note(p) for p in folder.glob("*.md") if p.is_file()]
+    notes = [read_note(p) for p in folder.glob("*.md")
+             if p.is_file() and not p.name.endswith(".transcript.md")]
     return sorted(notes, key=lambda n: (n.ingested, n.rel_path), reverse=True)
 
 

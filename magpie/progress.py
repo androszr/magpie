@@ -33,6 +33,8 @@ ERRORS = (
     "extract_failed",
     "download_refused",
     "transcribe_failed",
+    "transcribe_model_not_local",
+    "frames_failed",
     "claude_failed",
     "invalid_claude_output",
     "kb_write_failed",

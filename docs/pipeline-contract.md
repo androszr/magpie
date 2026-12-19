@@ -56,7 +56,8 @@ redirect without a target), `too_large` (page over 5,000,000 bytes),
 `unsupported_content` (not `text/html` or `application/xhtml+xml`), `no_text`
 (under 200 characters of readable text), `tool_missing`, `fetch_failed`
 (timeout, DNS, connection, or more than 5 redirects), `extract_failed`,
-`download_refused`, `transcribe_failed`, `claude_failed`,
+`download_refused`, `transcribe_failed`, `transcribe_model_not_local`,
+`frames_failed`, `claude_failed`,
 `invalid_claude_output` (Claude's answer unreadable twice), `kb_write_failed`,
 `internal` (an unexpected exception, or an ingester returning a result outside
 this contract; the cause on stderr).
@@ -81,6 +82,41 @@ request is retried hop by hop through `/usr/bin/curl`. Claude reads an article
 with no tools and an empty working directory (`--tools ""`): the page is
 untrusted text. Any `scheme://` link other than `http(s)` and `file` is
 `bad_url`.
+
+## Video ingest from a local file
+
+`magpie ingest <file>` with `.mp4 .mov .m4v .mkv .webm` runs
+`magpie.video.ingest_video(video_path, *, kb_dir, settings=None, metadata=None,
+captions=None, description=None, role="note", progress=None, runner=None,
+claude=None, locate=None, today=None) -> Result` (`kind` `video`). Stages:
+`transcribing`, `cutting_frames`, `understanding`, `filing`, `done`.
+Another existing file type is `unsupported_input`; a missing file is `not_found`.
+
+- `transcribe_model_not_local`: the `transcribe_model` setting is not
+  `<engine>:<model>` with a local engine (`whisperkit`, `parakeet`,
+  `parakeet-pro`, `whispercpp`). Checked before any sound is extracted, so the
+  voice is never handed to an online engine. `mw` always gets `--model`, and
+  never `--persist`.
+- `transcribe_failed`: sound extraction or `mw` failed and no captions were passed.
+- `frames_failed`: ffmpeg failed, or the pictures written and the `pts_time`
+  lines of `showinfo` did not match one to one.
+- `unsupported_content`: ffprobe could not read the file as a video.
+- Also `tool_missing` (ffmpeg or ffprobe absent), `claude_failed`,
+  `invalid_claude_output`, `kb_write_failed`.
+- Warnings: `no_audio` (no sound track, frames only), `no_speech`,
+  `transcript_from_captions`, `transcript_truncated` (more than 8 pieces of
+  about 40,000 characters: only the first 8 are read), `visual_note_unknown_frame`,
+  `no_visual_notes`.
+
+Frames: ffmpeg scene detection (`gt(scene,0.3)`) plus one every 30 s, at most 24
+(thinned evenly, first and last kept). Claude may Read only that folder
+(`--tools Read --add-dir <frames>`), names frames by file name, and code
+supplies each time. A transcript up to 60,000 characters goes in one pass;
+longer ones are summarised piece by piece first. The note gains `## What the
+video shows`, front-matter `kind: video`, `duration`, `transcript`, up to 6
+thumbnails in `notes/<stem>-frames/` and the page `notes/<stem>.transcript.md`
+(never indexed as a note). `captions` (SRT/VTT text or segments) is the fallback
+when there is no sound or `mw` fails.
 
 ## Exit codes
 

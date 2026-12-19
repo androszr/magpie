@@ -20,7 +20,8 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(res.text, "hi")
         call = runner.calls[0]
         self.assertEqual(call["argv"], ["claude", "-p", "--output-format", "json",
-                                        "--allowed-tools", "Read"])
+                                        "--tools", "Read", "--strict-mcp-config",
+                                        "--permission-prompts", "none"])
         self.assertEqual(call["input"], "the prompt")
         self.assertEqual(call["timeout"], 900)
 
@@ -33,6 +34,16 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
         self.assertNotIn("--allowed-tools", argv)
         self.assertEqual(runner.calls[0]["cwd"], "/empty")
+
+    def test_read_mode_has_no_bare_read_allow_rule_and_no_user_mcp(self):
+        runner = FakeRunner(completed(ok_stdout()))
+        SubprocessClaude(runner=runner).run("p", add_dirs=["/frames"])
+        argv = runner.calls[0]["argv"]
+        self.assertNotIn("--allowed-tools", argv)
+        self.assertNotIn("--allowedTools", argv)
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read")
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertEqual(argv[-2:], ["--add-dir", "/frames"])
 
     def test_add_dir_per_dir(self):
         runner = FakeRunner(completed(ok_stdout()))

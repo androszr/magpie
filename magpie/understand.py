@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import tempfile
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from magpie import prompts
 from magpie.claude import ClaudeError, extract_json
@@ -30,6 +30,7 @@ class Understanding:
     key_points: List[str]
     topics: List[str]
     warnings: List[str] = field(default_factory=list)
+    visual_notes: List[Tuple[str, str]] = field(default_factory=list)  # (frame file, observation)
 
 
 def fit_text(text: str) -> Tuple[str, bool, int]:
@@ -82,7 +83,28 @@ def _points(value: Any) -> List[str]:
     return out[:12]
 
 
-def _validate(obj: Dict[str, Any], meta: Dict[str, Any]) -> Understanding:
+def _visual_notes(value: Any, frames: Sequence[str], warnings: List[str]) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    unknown = False
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        frame, obs = item.get("frame"), item.get("observation")
+        if not isinstance(frame, str) or not isinstance(obs, str) or not _clean_line(obs):
+            continue
+        frame = frame.strip().rsplit("/", 1)[-1]
+        if frame not in frames:
+            unknown = True
+            continue
+        out.append((frame, _clean_line(obs)))
+    if unknown:
+        warnings.append("visual_note_unknown_frame")
+    return out
+
+
+def _validate(obj: Dict[str, Any], meta: Dict[str, Any],
+              frames: Optional[Sequence[str]] = None) -> Understanding:
+    """frames=None: an article (visual_notes never read). A list: a video, notes checked."""
     warnings: List[str] = []
     summary = obj.get("summary")
     why = obj.get("why_it_matters")
@@ -113,7 +135,8 @@ def _validate(obj: Dict[str, Any], meta: Dict[str, Any]) -> Understanding:
     title = _clean_line(title) if isinstance(title, str) else ""
     if not title:
         title = _clean_line(str(meta.get("title") or meta.get("site") or "Untitled"))
-    return Understanding(title, summary.strip(), why.strip(), points, topics, warnings)
+    notes = _visual_notes(obj.get("visual_notes"), frames, warnings) if frames is not None else []
+    return Understanding(title, summary.strip(), why.strip(), points, topics, warnings, notes)
 
 
 def understand(text: str, meta: Dict[str, Any], *, kind: str, claude) -> Understanding:
@@ -134,4 +157,112 @@ def understand(text: str, meta: Dict[str, Any], *, kind: str, claude) -> Underst
             error = "unreadable JSON" if isinstance(e, ClaudeError) else str(e)
             if attempt == 0:
                 warnings.append("claude_retried")
+    raise UnderstandError("invalid_claude_output")
+
+
+# ---- video: transcript (or chunk points) plus key frames -------------------------------
+
+CHUNK_START = "<<<TRANSCRIPT_PIECE_START>>>"
+CHUNK_END = "<<<TRANSCRIPT_PIECE_END>>>"
+
+
+def _video_head(section: int) -> str:
+    return prompts.load("video.md").split("=====CHUNK=====\n")[section]
+
+
+def build_video_prompt(context: str, meta: Dict[str, Any], frames: Sequence[Tuple[str, str]],
+                       frames_dir: str, error: str = "") -> str:
+    """frames: (file name, "mm:ss"). context: transcript lines or chunk points, plus description."""
+    topics = "\n".join("  - %s" % t for t in TOPICS)
+    head = prompts.load("mission.md").rstrip() + "\n\n" + prompts.load("understand.md") \
+        .replace("@@TOPICS@@", topics).replace("@@START@@", START).replace("@@END@@", END)
+    listing = "\n".join("  - %s  (%s)  %s/%s" % (n, t, frames_dir.rstrip("/"), n) for n, t in frames)
+    video = _video_head(0).replace("@@FRAMES@@", listing)
+    lines = ["Kind: video"]
+    for label, key in (("Detected title", "title"), ("Channel", "channel"),
+                       ("Published", "published"), ("Duration", "duration")):
+        if meta.get(key):
+            lines.append("%s: %s" % (label, _defang(" ".join(str(meta[key]).split()))))
+    out = (head.rstrip() + "\n\n" + video.rstrip() + "\n\n" + "\n".join(lines) + "\n\n"
+           + START + "\n" + _defang(context) + "\n" + END + "\n")
+    if error:
+        out += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error
+    return out
+
+
+def understand_video(context: str, meta: Dict[str, Any], frames: Sequence[Tuple[str, str]],
+                     frames_dir: str, *, claude) -> Understanding:
+    """One final pass. Claude may Read the frames folder and nothing else.
+
+    Empty or unusable visual notes while frames exist cost one retry, then the
+    warning no_visual_notes; the note is still filed.
+    """
+    names = [n for n, _ in frames]
+    error = ""
+    warnings: List[str] = []
+    result: Optional[Understanding] = None
+    for attempt in (0, 1):
+        prompt = build_video_prompt(context, meta, frames, frames_dir, error)
+        with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
+            try:
+                if names:
+                    res = claude.run(prompt, add_dirs=[frames_dir], timeout=CLAUDE_TIMEOUT, cwd=cwd)
+                else:
+                    res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
+            except ClaudeError:
+                raise UnderstandError("claude_failed")
+        try:
+            got = _validate(extract_json(res.text), meta, frames=names)
+        except (ClaudeError, ValueError) as e:
+            error = "unreadable JSON" if isinstance(e, ClaudeError) else str(e)
+            if attempt == 0:
+                warnings.append("claude_retried")
+            continue
+        warnings.extend(w for w in got.warnings if w not in warnings)
+        got.warnings = warnings
+        result = got
+        if got.visual_notes or not names:
+            return got
+        error = "visual_notes had no valid item: Read the frame files and cite them by file name"
+        if attempt == 0:
+            warnings.append("claude_retried")
+    if result is None:
+        raise UnderstandError("invalid_claude_output")
+    result.warnings.append("no_visual_notes")
+    return result
+
+
+def _points_text(obj: Dict[str, Any]) -> List[Tuple[str, str]]:
+    raw = obj.get("points")
+    if not isinstance(raw, list):
+        raise ValueError("points is not a list")
+    out = []
+    for item in raw:
+        if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+            t = item.get("t")
+            out.append((_clean_line(str(t)) if isinstance(t, (str, int, float)) else "", _clean_line(item["text"])))
+    if not out:
+        raise ValueError("points is empty")
+    return out[:40]
+
+
+def summarise_chunk(piece: str, *, claude) -> List[Tuple[str, str]]:
+    """Points ("mm:ss", text) for one piece of a long transcript. No tools, no frames."""
+    error = ""
+    for attempt in (0, 1):
+        body = _video_head(1).replace("@@START@@", CHUNK_START).replace("@@END@@", CHUNK_END)
+        safe = re.sub(r"<{2,}(?=TRANSCRIPT_PIECE_)", "<<", piece)
+        prompt = (prompts.load("mission.md").rstrip() + "\n\n" + body.rstrip() + "\n\n"
+                  + CHUNK_START + "\n" + safe + "\n" + CHUNK_END + "\n")
+        if error:
+            prompt += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error
+        with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
+            try:
+                res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
+            except ClaudeError:
+                raise UnderstandError("claude_failed")
+        try:
+            return _points_text(extract_json(res.text))
+        except (ClaudeError, ValueError) as e:
+            error = "unreadable JSON" if isinstance(e, ClaudeError) else str(e)
     raise UnderstandError("invalid_claude_output")

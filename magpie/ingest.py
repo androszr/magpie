@@ -124,7 +124,9 @@ def _result_problem(r) -> Optional[str]:
 
 def _register_defaults() -> None:
     from magpie import article
+    from magpie import video
     register("article", article.ingest_article)
+    register("video", video.ingest_source)
 
 
 _register_defaults()

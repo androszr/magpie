@@ -21,6 +21,8 @@ Never the URL, path, title or note text.
 | `article_ingest_failed` | an article ingest ends failed | `reason` (an error reason), `stage` fetching\|extracting\|understanding\|filing, `duration_ms` | At which stage and for what reason does article ingest break? | `live` |
 | `video_downloaded` | `youtube.download` ends `video` or `captions_only` | `outcome` video\|captions_only, `reason` (Reason or `none`), `cookies_read` bool, `premium_format` bool, `height_bucket` le_480\|720\|1080\|none, `duration_ms`, `fell_back` bool | How often does a link download signed in, and how often does it fall back to captions? | `live` |
 | `video_download_failed` | `youtube.download` ends `failed` | `reason` (Reason), `duration_ms` | Why do downloads fail outright? | `live` |
+| `video_ingested` | a local video note is filed | `duration_s`, `elapsed_ms`, `frames_count`, `visual_notes_count`, `thumbnails_count`, `transcript_chunks`, `transcript_source` mw\|captions\|none, `truncated` bool | Do local video ingests finish, and how long do they take? | `live` |
+| `video_ingest_failed` | a local video ingest ends failed | `reason` (an error reason), `stage` transcribing\|cutting_frames\|understanding\|filing | At which stage and why does a video ingest break? | `live` |
 | `menubar_opened` | the menu-bar panel is shown | `prefilled` bool (the clipboard filled the box) | Is the panel used? | `live` |
 | `menubar_ingest_started` | a job is queued from the panel | `input_kind` link\|file, `prefilled` bool, `queued_behind` count | How is the panel used to send things in? | `live` |
 | `menubar_ingest_finished` | a panel job's result is `ok` | `kind` article\|video\|other, `duration_ms`, `warnings_count` | How often does a panel ingest end in a note? | `live` |

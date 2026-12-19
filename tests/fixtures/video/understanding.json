@@ -1,0 +1,8 @@
+{"title": "Retail teams move to open models",
+ "summary": "A talk on moving from a frontier model to open models.",
+ "why_it_matters": "It shows the cost and skills path for our stack.",
+ "key_points": ["costs fall", "skills needed", "migrate slowly"],
+ "topics": ["models-and-open-source-migration", "costs-and-invoices"],
+ "visual_notes": [
+  {"frame": "f_0002.jpg", "observation": "A slide titled Costs with a bar chart of invoices."},
+  {"frame": "f_0004.jpg", "observation": "A live demo of a local model answering in a terminal."}]}

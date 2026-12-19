@@ -88,6 +88,22 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `.work-<id>-<random>` folder per run (Magpie's own stale ones, older than a slot wait plus two runs, are swept); its raw info JSON is never kept, only an allow-listed
   `<id>.info.json`. On a refusal it falls back to captions + description. The
   hidden `magpie fetch-video` command exercises it.
+- Video pipeline (plan `goals/2026-12-19-magpie-foundation/plans/06-video-local.md`,
+  2026-12-19): `magpie.video.ingest_video` (registered for `video` through
+  `ingest_source`; a link is still `not_implemented` until step 07) runs ffprobe,
+  `magpie.transcribe` (ffmpeg pulls 16 kHz mono WAV; `mw transcribe --model <m>
+  --format srt`, never `--persist`; only the engines in `LOCAL_ENGINES` are
+  allowed and the check runs before any audio work) and `magpie.frames` (one
+  ffmpeg pass: `SCENE_THRESHOLD` 0.3, `FLOOR_SECONDS` 30, `MAX_FRAMES` 24, pictures
+  paired with `showinfo` times, a count mismatch is `frames_failed`). Claude
+  gets `--tools Read --add-dir <frames>` and names frames; code supplies times.
+  Transcripts over 60,000 characters are summarised in 40,000-character pieces
+  (at most 8). Decisions: ffmpeg 9 removed `-vsync`, so the pass uses
+  `-fps_mode vfr`; the work folder (`magpie-video-*` in `$TMPDIR`) is removed in a
+  `finally`; thumbnails (480 px, at most 6, only cited frames) and
+  `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
+  transcript. Reasons reuse `unsupported_input` and `not_found` for the plan's
+  `unsupported_file` and `file_not_found`.
 - Knowledge base shape (plan `goals/2026-12-19-magpie-foundation/plans/04-kb-shape.md`,
   2026-12-19, slug `kb-shape`): `magpie.topics` is the one list of the five
   topics; `magpie.kb_index` rebuilds `index.md`, `topics/<topic>.md` and each
