@@ -10,7 +10,8 @@ Describe the organisation as this video shows it, and nothing else:
 - Every claim must cite at least one piece of evidence: a moment in the video ("at") or a
   key frame you looked at ("frame"). A claim without evidence is thrown away by the code.
 - The key frames below were each looked at and their slides written down; cite a frame by
-  its file name as evidence. Do not guess what a frame shows beyond what is written.
+  its file name as evidence. Do not guess what a frame shows beyond what is written. (Only
+  when the list says no slide record was made: open every listed picture first.)
 - Keep claims short and plain: one fact per claim, numbers and tool names kept as said.
 
 Reply with ONE JSON object and nothing else: no prose, no Markdown fence. The shape:

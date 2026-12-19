@@ -108,8 +108,11 @@ def build_prompt(material: Material, mission_text: str, error: str = "") -> str:
     frames = "\n".join(frame_lines) or "  (no frames)"
     out = (mission_text.rstrip() + "\n\nThe five topic slugs:\n" + topics + "\n\n"
            + prompts.load("baseline.md").rstrip()
-           + "\n\nVideo length: %s\n\nThe key frames, each looked at and written down (file name, time, what is on it):\n%s\n\n"
-           % (tr.fmt_time(material.duration, hours), frames)
+           + "\n\nVideo length: %s\n\n%s\n%s\n\n"
+           % (tr.fmt_time(material.duration, hours),
+              "The key frames, each looked at and written down (file name, time, what is on it):"
+              if material.slides or not material.frames else
+              "The key frames you may Read (file name, time, full path):", frames)
            + "<<<TRANSCRIPT_START>>>\n" + (transcript or "(no spoken words)") + note
            + "\n<<<TRANSCRIPT_END>>>\n")
     if error:

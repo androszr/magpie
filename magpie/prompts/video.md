@@ -2,6 +2,8 @@ This item is a VIDEO. You are given its transcript (or, for a long talk, points 
 summarised piece by piece from the transcript, each with its time) and a set of key frames:
 still pictures cut from the video where the picture changes. Each frame was already looked
 at and its words written down: you get that written slide record below, not the pictures.
+(Only when the list below says no slide record was made: open every listed picture first,
+and describe what you saw.)
 
 Answer with the one JSON object described above, with ONE more key:
 

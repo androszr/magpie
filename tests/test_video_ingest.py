@@ -216,6 +216,15 @@ class HappyPathTests(Base):
         self.assertIn("slides_partly_read", res.warnings)
         self.assertEqual([c["kind"] for c in claude.calls], ["slides", "final"])
 
+    def test_with_no_slide_record_the_final_pass_opens_the_pictures_itself(self):
+        claude = FakeClaude(UNDERSTANDING, slide_responses=[ClaudeError("timeout")])
+        res, *_ = self.run_video(claude=claude)
+        self.assertEqual(res.status, "ok")
+        final = claude.calls[-1]
+        self.assertEqual((len(final["add_dirs"]), final["no_tools"]), (1, False))
+        self.assertIn("no slide record was made", final["prompt"])
+        self.assertNotIn("not read", final["prompt"])
+
     def test_a_second_ingest_never_overwrites(self):
         a, *_ = self.run_video()
         b, *_ = self.run_video()

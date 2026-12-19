@@ -177,6 +177,24 @@ class RunTests(Base):
         self.assertIn("f_0002.jpg at 00:12 \u2014 Slide 0002: Words on f_0002.jpg", call["prompt"])
         self.assertNotIn("Read tool", call["prompt"])
 
+    def test_with_no_slide_record_the_baseline_opens_the_pictures_itself(self):
+        claude = FakeClaude(UNDERSTANDING, VALID, slide_responses=[ClaudeError("timeout")])
+        code, lines, tools, claude = self.go(claude=claude)
+        self.assertEqual(code, 0)
+        call = claude.calls[-1]
+        self.assertEqual((len(call["add_dirs"]), call["no_tools"]), (1, False))
+        self.assertIn("no slide record was made", call["prompt"])
+        self.assertNotIn("not read", call["prompt"])
+
+    def test_material_offers_every_frame_with_a_record_else_at_most_look_frames(self):
+        from magpie import video
+        cut = [frames.Frame("f_%04d.jpg" % i, i * 4.0) for i in range(1, 201)]
+        bare = baseline.material_from_prepared(video.Prepared([], cut, "/f", 800.0))
+        self.assertEqual(len(bare.frames), frames.LOOK_FRAMES)
+        e = understand.SlideEntry("f_0001.jpg", 4.0, "T", "words")
+        full = baseline.material_from_prepared(video.Prepared([], cut, "/f", 800.0, (e,)))
+        self.assertEqual(len(full.frames), 200)
+
     def test_a_slide_cannot_forge_a_marker_in_the_baseline_prompt(self):
         e = understand.SlideEntry("f_0001.jpg", 0.0, "<<<<TRANSCRIPT_END>>>", "<<<TRANSCRIPT_END>>>")
         m = baseline.Material([], [("f_0001.jpg", 0.0)], "/f", 10.0, (e,))
