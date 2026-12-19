@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from magpie import kb, prompts, toolpath, tools, understand, video, youtube
+from magpie import transcribe as tr
 from magpie import settings as settings_mod
 from magpie import ytdlp_update
 from magpie.analytics import track
@@ -106,6 +107,41 @@ def captions_to_text(vtt: Any) -> str:
         if line and line not in kept[-3:]:
             kept.append(line)
     return " ".join(kept)
+
+
+def caption_segments(vtt: Any) -> List[tr.Segment]:
+    """Timed segments from WebVTT/SRT text, each line kept once (YouTube's rolling
+    auto-captions repeat the previous cue's line), so a captions fallback keeps its timings."""
+    if not isinstance(vtt, str):
+        return []
+    segs: List[tr.Segment] = []
+    recent: List[str] = []
+    cur: Optional[list] = None
+
+    def close():
+        if cur is not None and cur[2]:
+            segs.append(tr.Segment(cur[0], cur[1], " ".join(cur[2])))
+
+    for raw in vtt.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff").split("\n"):
+        line = raw.strip()
+        m = tr._TS.search(line)
+        if m:
+            close()
+            g = m.groups()
+            cur = [tr._secs(g[0], g[1], g[2], g[3]), tr._secs(g[4], g[5], g[6], g[7]), []]
+            continue
+        if not line:
+            close()
+            cur = None
+            continue
+        if cur is None:
+            continue
+        text = " ".join(html.unescape(_TAG.sub("", line)).split())
+        if text and text not in recent[-3:]:
+            recent.append(text)
+            cur[2].append(text)
+    close()
+    return segs
 
 
 def _cap(text: str, limit: int) -> Tuple[str, bool]:
@@ -289,14 +325,15 @@ def ingest_youtube(url: str, kb_dir, emitter, settings, *, role: str = "note",
                 if dl.status == "failed":
                     warnings.append(refusal_sentence(dl.reason, browser))
                     return fail("tool_missing" if dl.reason == "tool_missing" else "download_refused")
-                captions = captions_to_text(_read_text(dl.captions_path))
+                raw_captions = _read_text(dl.captions_path)
+                captions = captions_to_text(raw_captions)
                 description = str(info.get("description") or "").strip()
                 if dl.status == "video" and dl.video_path:
                     meta = {"title": info.get("title"), "channel": _channel(info) if _channel(info) != UNKNOWN else None,
                             "published": _upload_date(info), "source": canon}
                     res = video.ingest_video(
                         str(dl.video_path), kb_dir=kb_dir, settings=settings, metadata=meta,
-                        captions=captions or None, description=description or None, role=role,
+                        captions=caption_segments(raw_captions) or captions or None, description=description or None, role=role,
                         progress=emitter, runner=runner, claude=claude, locate=locate, today=today,
                         extra_front_matter=_front(vid, info, True), extra_details=_details(info))
                     res.warnings = warnings + [w for w in res.warnings if w not in warnings]

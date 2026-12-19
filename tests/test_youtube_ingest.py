@@ -158,6 +158,18 @@ class FullIngestTests(Base):
         self.assertIn('Open models: "cheaper" retail AI', prompt)
         self.assertEqual(len(self.claude.calls[0]["add_dirs"]), 1)
 
+    def test_captions_standing_in_for_the_transcript_keep_their_timings(self):
+        real_locate = youtube_ingest.SEAMS["locate"]
+        youtube_ingest.SEAMS["locate"] = lambda name: None if name == "mw" else real_locate(name)
+        code, _, result = self.run_cli(SHARE)
+        self.assertEqual((code, result["status"]), (0, "ok"))
+        transcript = [p.read_text(encoding="utf-8") for p in Path(self.kb, "notes").glob("*.md")
+                      if kb.is_transcript(p.name)][0]
+        self.assertIn("[00:00] welcome to the retail lab", transcript)
+        self.assertIn("[00:02] today we compare model costs", transcript)
+        self.assertIn("[00:04] & the migration plan", transcript)
+        self.assertEqual(transcript.count("welcome to the retail lab"), 1)
+
     def test_a_failed_update_is_a_warning_not_a_failure(self):
         self.updater_warning = "ytdlp_update_failed"
         code, _, result = self.run_cli(SHARE)

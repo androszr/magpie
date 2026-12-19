@@ -71,9 +71,13 @@ CAPTIONS_HEADING = ("YouTube captions (context only \u2014 may be auto-generated
 CAPTIONS_MAX_CHARS = 60_000
 
 
-def _captions_block(text: Optional[str]) -> str:
+def _captions_block(captions: Union[None, str, list]) -> str:
     """Captions as background after the transcript, never as the primary source."""
-    plain = " ".join(str(text or "").split())
+    if isinstance(captions, list):
+        text = " ".join(s.text if isinstance(s, tr.Segment) else str(s[2]) for s in captions)
+    else:
+        text = str(captions or "")
+    plain = " ".join(text.split())
     if not plain:
         return ""
     cut = len(plain) > CAPTIONS_MAX_CHARS
@@ -200,7 +204,7 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
                 "duration": tr.fmt_time(info.duration) if info.duration else None}
         try:
             # Captions that were not the words themselves ride along as background only.
-            after = _captions_block(captions) if source_of == "mw" and isinstance(captions, str) else ""
+            after = _captions_block(captions) if source_of == "mw" else ""
             context, chunk_count, more = _context(segments, claude, description, emitter, after)
             warnings.extend(more)
             u = understand_mod.understand_video(
