@@ -241,9 +241,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         emitter.progress("filing", "writing the note")
         hours = info.duration >= 3600
         observations = [(tr.fmt_time(times[f], hours), f, text) for f, text in u.visual_notes]
-        cited = frames_mod.pick_thumbnails([f for f, _ in u.visual_notes])
-        thumb_dir = os.path.join(work, "thumbs")
-        made = frames_mod.make_thumbnails(cited, frames_dir, thumb_dir, ffmpeg=ffmpeg, runner=runner)
+        # Every cut frame goes into the note as it was cut: no second, smaller copy.
+        made = [f.name for f in frame_list if os.path.isfile(os.path.join(frames_dir, f.name))]
         duration_text = ""
         if info.duration:
             duration_text = tr.fmt_time(info.duration, hours)
@@ -251,7 +250,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             duration_text = str(metadata["duration"])
         block = kb.VideoBlock(
             duration=duration_text, observations=observations,
-            thumbs={n: os.path.join(thumb_dir, n) for n in made},
+            thumbs={n: os.path.join(frames_dir, n) for n in made},
+            frames=[(tr.fmt_time(f.t, hours), f.name) for f in frame_list if f.name in set(made)],
             transcript=tr.render_transcript(segments) if segments else None)
         source = str(metadata.get("source") or "file://" + video)
         details = ["Source: %s" % source]

@@ -43,6 +43,7 @@ class VideoBlock:
     observations: List[Tuple[str, str, str]] = field(default_factory=list)  # (mm:ss, frame, text)
     thumbs: Dict[str, str] = field(default_factory=dict)  # frame name -> picture file to copy in
     transcript: Optional[str] = None  # rendered "[mm:ss] text" lines; None when there is none
+    frames: List[Tuple[str, str]] = field(default_factory=list)  # (mm:ss, frame): every frame, in order
 
 
 @dataclass
@@ -190,6 +191,11 @@ def render_note(note: Note, stem: str = "") -> str:
             lines.append("- **[%s]** %s" % (t, text))
             if frame in v.thumbs:
                 lines.append("  ![%s](%s-frames/%s)" % (t, stem, frame))
+    if v is not None and any(frame in v.thumbs for _, frame in v.frames):
+        lines += ["", "## Every frame", ""]
+        for t, frame in v.frames:
+            if frame in v.thumbs:
+                lines.append("- **[%s]** ![%s](%s-frames/%s)" % (t, t, stem, frame))
     lines += ["", "## Source details", ""]
     details = list(note.source_details)
     if note.source_link:
