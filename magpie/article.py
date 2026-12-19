@@ -8,7 +8,7 @@ from urllib.parse import urldefrag
 
 from magpie import extract as extract_mod
 from magpie import fetch as fetch_mod
-from magpie import entities, kb, toolpath, understand as understand_mod
+from magpie import entities, kb, links, toolpath, understand as understand_mod
 from magpie.analytics import track
 from magpie.claude import SubprocessClaude
 from magpie.progress import Emitter, Result
@@ -82,11 +82,12 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
 
     stage = "filing"
     emitter.progress("filing", "writing the note")
-    final = urldefrag(page.url_final)[0]
+    final_s = links.scrub_url(urldefrag(page.url_final)[0])
+    final = final_s.url
     details = ["Link: %s" % final]
-    requested = urldefrag(fetch_mod.wire_url(source))[0]
-    if requested != final:
-        details.append("Requested link: %s" % requested)
+    requested_s = links.scrub_url(urldefrag(fetch_mod.wire_url(source))[0])
+    if requested_s.url != final:
+        details.append("Requested link: %s" % requested_s.url)
     if got.site:
         details.append("Site: %s" % got.site)
     if got.author:
@@ -121,6 +122,13 @@ def ingest_article(source: str, kb_dir, role: str, emitter: Emitter, settings, *
         return fail("kb_write_failed")
 
     emitter.progress("done", str(path))
+    # The requested link counts only when it is a different link from the final one.
+    same = requested_s.url == final
+    secrets_n = final_s.secrets_removed + (0 if same else requested_s.secrets_removed)
+    tracking_n = final_s.tracking_removed + (0 if same else requested_s.tracking_removed)
+    if secrets_n + tracking_n > 0:
+        track("link_cleaned", {"kind": KIND, "secrets_removed": secrets_n,
+                               "tracking_removed": tracking_n})
     track("article_ingested", {
         "duration_ms": int((time.time() - started) * 1000),
         "text_chars_bucket": _bucket(total), "extractor": got.extractor,

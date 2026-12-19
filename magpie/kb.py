@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from magpie import kb_index
+from magpie import kb_index, links
 from magpie.topics import TOPICS as TOPIC_LIST, TOPIC_SLUGS
 
 TOPICS = TOPIC_SLUGS
@@ -133,7 +133,7 @@ def render_note(note: Note, stem: str = "") -> str:
     head = [
         "---",
         "title: %s" % _q(note.title),
-        "source: %s" % _q(note.source),
+        "source: %s" % _q(links.scrub_url(note.source).url),
         "kind: %s" % _q(note.kind),
         "ingested: %s" % _q(note.ingested.isoformat()),
     ]

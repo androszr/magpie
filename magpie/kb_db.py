@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from magpie import chunks as chunks_mod
-from magpie import entities, kb_index, textfold
+from magpie import entities, kb_index, links, textfold
 from magpie.analytics import track
 from magpie.topics import TOPIC_SLUGS
 
@@ -181,8 +181,9 @@ def open_index(kb_dir) -> sqlite3.Connection:
 # ---------------------------------------------------------------- reading the notes
 
 def source_key(url: str) -> str:
-    """The link lowercased, without scheme, 'www.', fragment and a trailing slash."""
-    u = (url or "").strip().lower()
+    """The link lowercased, without scheme, 'www.', fragment and a trailing slash,
+    with secret and tracking parameters removed (magpie.links)."""
+    u = links.scrub_url((url or "").strip()).url.lower()
     u = re.sub(r"^[a-z][a-z0-9+.-]*://", "", u)
     u = u.split("#", 1)[0]
     if u.startswith("www."):

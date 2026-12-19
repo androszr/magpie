@@ -306,7 +306,9 @@ Then `# <title>`, then the sections `## Summary`,
 understanding gave them — `## In detail` (one `### <heading>` per part of the
 item, in its order), `## What we could try` and `## Caveats`, then (videos)
 `## What the video shows`, then `## Source details`, in that order, and last the generated `magpie:topics` block (a `## Topics` list of
-relative links to the topic pages). The five fixed topics:
+relative links to the topic pages). `source` (and the `Link:` / `Requested link:` details) is the
+link with credential query parameters, userinfo, credential fragment parameters and tracking
+parameters removed (`magpie.links`); the page itself is fetched through the original link. The five fixed topics:
 `models-and-open-source-migration`, `costs-and-invoices`, `automation`,
 `skills-technical`, `skills-business`.
 

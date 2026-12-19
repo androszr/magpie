@@ -121,6 +121,46 @@ class EndToEndTests(Base):
         run("ingest", URL, "--kb", self.kb)
         self.assertIn('source: "%s"\n' % URL, self.notes()[0].read_text(encoding="utf-8"))
 
+    def test_token_stripped_from_source_and_details_but_fetch_uses_original(self):
+        full = URL + "?token=s3cr3t&id=7&utm_source=x"
+        fetcher = Fetcher(page_of("simple.html", full))
+        self.wire(fetcher, FakeClaude(GOOD))
+        run("ingest", full, "--kb", self.kb)
+        self.assertEqual(fetcher.calls, [full])
+        text = self.notes()[0].read_text(encoding="utf-8")
+        self.assertIn('source: "%s?id=7"' % URL, text)
+        self.assertIn("Link: %s?id=7" % URL, text)
+        self.assertNotIn("s3cr3t", text)
+        self.assertNotIn("utm_source", text)
+        self.assertNotIn("Requested link:", text)
+
+    def test_presigned_redirect_target_is_scrubbed(self):
+        signed = "https://files.example/f.html?X-Amz-Signature=SIGVAL&X-Amz-Credential=CREDVAL&id=3"
+        self.wire(Fetcher(page_of("simple.html", signed)), FakeClaude(GOOD))
+        run("ingest", URL, "--kb", self.kb)
+        for f in Path(self.kb, "notes").glob("*.md"):
+            text = f.read_text(encoding="utf-8")
+            self.assertNotIn("SIGVAL", text)
+            self.assertNotIn("CREDVAL", text)
+        text = self.notes()[0].read_text(encoding="utf-8")
+        self.assertIn("Link: https://files.example/f.html?id=3", text)
+        self.assertIn("Requested link: %s" % URL, text)
+
+    def test_link_cleaned_event_counts_only(self):
+        full = URL + "?token=s3cr3t&utm_source=x"
+        self.wire(Fetcher(page_of("simple.html", full)), FakeClaude(GOOD))
+        run("ingest", full, "--kb", self.kb)
+        ev = [e for e in self.events() if e["event"] == "link_cleaned"]
+        self.assertEqual(len(ev), 1)
+        self.assertEqual({k: v for k, v in ev[0].items() if k in ("kind", "secrets_removed", "tracking_removed")},
+                         {"kind": "article", "secrets_removed": 1, "tracking_removed": 1})
+        self.assertNotIn("news.example", json.dumps(ev[0]))
+
+    def test_clean_link_fires_no_link_cleaned(self):
+        self.wire(Fetcher(page_of("simple.html")), FakeClaude(GOOD))
+        run("ingest", URL, "--kb", self.kb)
+        self.assertEqual([e for e in self.events() if e["event"] == "link_cleaned"], [])
+
     def test_tool_extractor_named_in_source_details(self):
         def tool(html, url):
             return extract.extract(html, url, tool_path="/x/t", run=lambda argv, **kw: __import__(

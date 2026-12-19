@@ -217,6 +217,12 @@ class IndexTests(IndexCase):
         k = kb_db.source_key
         self.assertEqual(k("HTTPS://www.Example.com/a/#frag"), k("http://example.com/a"))
 
+    def test_source_key_ignores_secret_and_tracking_parameters(self):
+        k = kb_db.source_key
+        self.assertEqual(k("https://e.example/a?token=x&p=1"), k("https://e.example/a?p=1"))
+        self.assertEqual(k("https://e.example/a?utm_source=n"), k("https://e.example/a"))
+        self.assertEqual(k("https://e.example/f?X-Amz-Signature=s&id=2"), k("https://e.example/f?id=2"))
+
 
 class ThousandNotesTest(IndexCase):
     def test_a_search_answers_in_under_half_a_second(self):

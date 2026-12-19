@@ -49,6 +49,16 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(fm["ingested"], "2026-12-19")
         self.assertIn('topics: ["automation", "costs-and-invoices"]', text)
 
+    def test_source_with_token_renders_without_it(self):
+        text = kb.render_note(make_note(source="https://e.example/a?access_token=x&p=1"))
+        self.assertEqual(read_front_matter(text)["source"], "https://e.example/a?p=1")
+        self.assertNotIn("access_token", text)
+
+    def test_file_and_youtube_sources_render_unchanged(self):
+        for src in ("file:///Users/x/film.mov", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"):
+            with self.subTest(src=src):
+                self.assertEqual(read_front_matter(kb.render_note(make_note(source=src)))["source"], src)
+
     def test_sections_in_order_and_links(self):
         text = kb.render_note(make_note())
         idx = [text.index(h) for h in ("## Summary", "## Why it matters for our AI stack",
