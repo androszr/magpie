@@ -1,0 +1,9 @@
+{"event":"progress","stage":"queued","message":"Queued"}
+{"event":"progress","stage":"updating_tools","message":"Checking yt-dlp"}
+{"event":"progress","stage":"downloading","message":"Downloading"}
+{"event":"progress","stage":"transcribing","message":"Transcribing"}
+{"event":"progress","stage":"cutting_frames","message":"Cutting frames"}
+{"event":"progress","stage":"understanding","message":"Asking Claude"}
+{"event":"progress","stage":"filing","message":"Filing the note"}
+{"event":"progress","stage":"done","message":"Done"}
+{"event":"result","status":"ok","note_path":"/tmp/kb/notes/2026-12-19-a-video.md","title":"A video","kind":"video","warnings":["captions_fallback"],"error":null}

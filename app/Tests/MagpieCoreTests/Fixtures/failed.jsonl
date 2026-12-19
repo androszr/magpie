@@ -1,0 +1,3 @@
+{"event":"progress","stage":"queued","message":"Queued"}
+{"event":"progress","stage":"fetching","message":"Fetching the page"}
+{"event":"result","status":"failed","note_path":null,"title":null,"kind":"article","warnings":[],"error":"fetch_failed"}

@@ -1,7 +1,7 @@
 # Analytics events
 
 - **App id:** `magpie`
-- **Wrapper:** `magpie/analytics.py` (`track(event, props)`)
+- **Wrapper:** `magpie/analytics.py` (`track(event, props)`); the menu-bar app's is `app/Sources/MagpieCore/Analytics.swift` (`Analytics.track(event, props)`), which writes `app-events.jsonl` in the same folder (`$MAGPIE_ANALYTICS_FILE` overrides), local only
 - **Key source:** none. Events go to a local JSON Lines file only
   (`~/Library/Application Support/Magpie/analytics/events.jsonl`, or
   `$MAGPIE_ANALYTICS_LOG`); nothing is sent anywhere.
@@ -19,3 +19,8 @@ Never the URL, path, title or note text.
 | `ytdlp_update_failed` | the weekly yt-dlp update failed | `method` brew\|self\|none, `reason` not_found\|brew_missing\|timeout\|exit_nonzero\|error | How often does the update fail, and why? | `live` |
 | `video_downloaded` | `youtube.download` ends `video` or `captions_only` | `outcome` video\|captions_only, `reason` (Reason or `none`), `cookies_read` bool, `premium_format` bool, `height_bucket` le_480\|720\|1080\|none, `duration_ms`, `fell_back` bool | How often does a link download signed in, and how often does it fall back to captions? | `live` |
 | `video_download_failed` | `youtube.download` ends `failed` | `reason` (Reason), `duration_ms` | Why do downloads fail outright? | `live` |
+| `menubar_opened` | the menu-bar panel is shown | `prefilled` bool (the clipboard filled the box) | Is the panel used? | `live` |
+| `menubar_ingest_started` | a job is queued from the panel | `input_kind` link\|file, `prefilled` bool, `queued_behind` count | How is the panel used to send things in? | `live` |
+| `menubar_ingest_finished` | a panel job's result is `ok` | `kind` article\|video\|other, `duration_ms`, `warnings_count` | How often does a panel ingest end in a note? | `live` |
+| `menubar_ingest_failed` | a panel job fails | `reason` (pipeline reason, or launch_failed\|pipeline_missing\|no_result\|bad_usage\|crashed\|interrupted\|unknown), `duration_ms` | Why do panel ingests fail? | `live` |
+| `menubar_note_opened` | "Open note" pressed and the note exists | `kind` | Do people go straight to the note? | `live` |
