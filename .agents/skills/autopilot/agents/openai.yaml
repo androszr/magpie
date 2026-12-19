@@ -1,0 +1,4 @@
+interface:
+  display_name: "Autopilot"
+  short_description: "Fly one goal on Dark Army's board — the pilot session a goal card's START opens."
+  default_prompt: "Use $autopilot for this task."

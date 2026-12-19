@@ -1,0 +1,4 @@
+interface:
+  display_name: "Goal"
+  short_description: "Turn a goal for a project (a working model-trains game that keeps players coming back, in two weeks) into a goal card "
+  default_prompt: "Use $goal for this task."

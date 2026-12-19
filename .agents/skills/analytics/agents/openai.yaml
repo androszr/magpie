@@ -1,0 +1,4 @@
+interface:
+  display_name: "Analytics"
+  short_description: "Product analytics for this project — the event catalogue in analytics/events.md, the one wrapper every event goes throug"
+  default_prompt: "Use $analytics for this task."
