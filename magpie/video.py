@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Union
 
 from magpie import frames as frames_mod
-from magpie import kb, kb_index, toolpath, tools, transcribe as tr, understand as understand_mod
+from magpie import entities, kb, kb_index, toolpath, tools, transcribe as tr, understand as understand_mod
 from magpie.analytics import track
 from magpie.claude import SubprocessClaude
 from magpie.progress import Result
@@ -229,7 +229,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             warnings.extend(more)
             u = understand_mod.understand_video(
                 context, meta, [(f.name, tr.fmt_time(f.t)) for f in frame_list], frames_dir,
-                claude=claude)
+                claude=claude, known_names=entities.known_names(kb_dir),
+                baseline_text=entities.read_baseline(kb_dir))
         except understand_mod.UnderstandError as e:
             return fail(e.reason)
         warnings.extend(w for w in u.warnings if w not in warnings)
@@ -274,7 +275,10 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
                            why_it_matters=u.why_it_matters, key_points=u.key_points,
                            sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
                            source_details=details, video=block,
-                           extra_front_matter=extra_front_matter)
+                           extra_front_matter=extra_front_matter,
+                           summary_line=u.summary_line, vendors=u.vendors, models=u.models,
+                           tools=u.tools, tags=u.tags, baseline_relation=u.baseline_relation,
+                           baseline_note=u.baseline_note)
             path = kb.write_note(kb_dir, note)
         except (OSError, ValueError):
             return fail("kb_write_failed")
@@ -292,4 +296,10 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         "frames_count": len(frame_list), "visual_notes_count": len(observations),
         "thumbnails_count": len(made), "transcript_chunks": chunk_count,
         "transcript_source": source_of, "truncated": "transcript_truncated" in warnings})
+    track("note_enriched", {
+        "kind": KIND, "vendors_count": len(u.vendors), "models_count": len(u.models),
+        "tools_count": len(u.tools), "tags_count": len(u.tags),
+        "summary_line_from": u.summary_line_from,
+        "baseline_relation": u.baseline_relation or "none",
+        "source_saved": block.transcript is not None})
     return Result("ok", note_path=str(path), title=u.title, kind=KIND, warnings=warnings)

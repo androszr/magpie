@@ -430,7 +430,8 @@ def _fallback_note(vid, canon, kb_dir, emitter, claude, locate, info, captions, 
                        summary=u.summary, why_it_matters=u.why_it_matters, key_points=u.key_points,
                        sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
                        source_details=details, extra_front_matter=_front(vid, info, False),
-                       banner=banner)
+                       banner=banner, summary_line=u.summary_line, vendors=u.vendors,
+                       models=u.models, tools=u.tools, tags=u.tags)
         path = kb.write_note(kb_dir, note)
     except (OSError, ValueError):
         return fail("kb_write_failed")

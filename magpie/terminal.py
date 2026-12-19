@@ -68,10 +68,12 @@ The knowledge base is `{kb}`.
   in `index.md`.
 - `notes/<date>-<slug>.md`: one note per filed source. Front matter holds
   `title`, `source` (the link or file), `kind` (article or video), `ingested`,
-  `topics` and `summary`; YouTube notes add `youtube_id`, `channel`, `duration`
-  and `upload_date`. The body has `## Summary`, `## Why it matters` and the
-  key points.
+  `topics` and `summary`; newer notes may add `vendors`, `models`, `tools`,
+  `tags` and `baseline` (how the item relates to `baseline.md`); YouTube notes
+  add `youtube_id`, `channel`, `duration` and `upload_date`. The body has
+  `## Summary`, `## Why it matters` and the key points.
 - `notes/<date>-<slug>.transcript.md`: a video's full transcript, beside its note.
+- `notes/<date>-<slug>.source.md`: an article's full extracted text, beside its note.
 - `notes/<date>-<slug>-frames/`: thumbnails of the frames the note cites.
 - `baseline.md`: "where we are today", the page written from the team film.
 
