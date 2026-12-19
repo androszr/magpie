@@ -291,6 +291,16 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TopicNameEscapeTests(unittest.TestCase):
+    def test_note_topics_block_escapes_a_named_topic(self):
+        from magpie import topics as topics_mod
+        prof = topics_mod.added_profile("b1", "Odd", "About.", [
+            topics_mod.Topic("c-plus", "C[++] <tips>", "d")])
+        with topics_mod.using(prof):
+            block = kb_index.render_note_topics_block(["c-plus"])
+        self.assertIn("- [C\\[++\\] \\<tips\\>](../topics/c-plus.md)", block)
+
+
 class RobustnessTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

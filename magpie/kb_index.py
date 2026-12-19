@@ -302,7 +302,7 @@ def render_note_topics_block(topics) -> str:
     wanted = [t for t in topics_mod.active().topics if t.slug in set(topics)]
     out = ["## Topics", ""]
     if wanted:
-        out += ["- [%s](../topics/%s.md)" % (t.name, t.slug) for t in wanted]
+        out += ["- [%s](../topics/%s.md)" % (mdsafe.escape(t.name), t.slug) for t in wanted]
     else:
         out.append("_No topics._")
     return "\n".join(out)
