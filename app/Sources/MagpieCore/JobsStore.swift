@@ -68,6 +68,20 @@ public final class JobsStore: ObservableObject {
     public var runningCount: Int { jobs.filter { $0.state == .running }.count }
     public var queuedCount: Int { jobs.filter { $0.state == .queued }.count }
 
+    /// The jobs the popover lists, at most `limit`: every running job first,
+    /// then the rest newest first. Jobs are stored newest first, so without
+    /// this a burst of newer waiting links pushed the running ones past the
+    /// cut while the header still counted them as running.
+    public func listedJobs(limit: Int = 8) -> [Job] {
+        Self.listed(jobs, limit: limit)
+    }
+
+    nonisolated public static func listed(_ jobs: [Job], limit: Int) -> [Job] {
+        let running = jobs.filter { $0.state == .running }
+        let rest = jobs.filter { $0.state != .running }
+        return Array((running + rest).prefix(max(limit, running.count)))
+    }
+
     public var canIngest: Bool {
         InputClassifier.classify(draft, fileExists: fileExists) != nil
     }

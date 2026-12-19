@@ -150,7 +150,7 @@ struct PopoverView: View {
         } else {
             ScrollView {
                 VStack(spacing: 4) {
-                    ForEach(store.jobs.prefix(8)) { job in
+                    ForEach(store.listedJobs(limit: 8)) { job in
                         if job.state == .running {
                             StageCard(job: job, store: store)
                         } else {
