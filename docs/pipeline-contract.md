@@ -119,6 +119,12 @@ Another existing file type is `unsupported_input`; a missing file is `not_found`
 - `frames_failed`: ffmpeg failed, or the pictures written and the `pts_time`
   lines of `showinfo` did not match one to one.
 - `unsupported_content`: ffprobe could not read the file as a video.
+- `unsupported_video_format`: ffprobe reports a demuxer other than `mov` (mp4, mov,
+  m4v) or `matroska` (mkv, webm), or refused one; playlists and file lists such as
+  hls and concat are never opened (also an empty ffprobe answer where no allowed
+  demuxer tried the file; a damaged mp4 or mkv stays `unsupported_content`). Checked before any sound or picture is read.
+  Every ffmpeg and ffprobe call passes `-protocol_whitelist file -format_whitelist
+  mov,matroska` (`magpie.media_input`).
 - Also `tool_missing` (ffmpeg or ffprobe absent), `claude_failed`,
   `invalid_claude_output`, `kb_write_failed`.
 - Warnings: `no_audio` (no sound track, frames only), `no_speech`,
