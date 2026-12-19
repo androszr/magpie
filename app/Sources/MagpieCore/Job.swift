@@ -68,6 +68,9 @@ public enum FailureReason: Equatable {
             case "claude_failed": return "Failed: Claude could not read it"
             case "invalid_claude_output": return "Failed: Claude's answer could not be read"
             case "kb_write_failed": return "Failed: the note could not be saved"
+            case "baseline_exists": return "Failed: the Where we are today page already exists (it is only replaced when you ask)"
+            case "baseline_invalid": return "Failed: Claude's picture of where we are today could not be checked"
+            case "baseline_needs_video": return "Failed: the baseline needs a video file on this Mac"
             case "internal": return "Failed: something went wrong inside Magpie"
             default: return "Failed (\(code))"
             }

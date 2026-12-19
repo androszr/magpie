@@ -36,6 +36,8 @@ def build_parser(stdout, stderr):
     ing.add_argument("source")
     ing.add_argument("--kb", default=None, help="knowledge-base folder")
     ing.add_argument("--role", choices=["note", "baseline"], default="note")
+    ing.add_argument("--force", action="store_true",
+                     help="with --role baseline: replace an existing baseline (a dated copy is kept)")
     ing.add_argument("--json", action="store_true", help="JSON Lines on stdout")
 
     doc = sub.add_parser("doctor", help="check the tools Magpie needs")
@@ -84,7 +86,11 @@ def _cmd_ingest(args, stdout, stderr) -> int:
     started = time.time()
     kind, _ = ingest_mod.classify_source(args.source)
     track("ingest_started", {"kind": kind or "unknown", "role": args.role, "json": bool(args.json)})
-    result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings)
+    if args.role == "baseline":
+        result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings,
+                                       force=bool(args.force))
+    else:
+        result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings)
     result.warnings = list(warnings) + list(result.warnings)
     emitter.result(result)
     track("ingest_finished", {
@@ -94,6 +100,8 @@ def _cmd_ingest(args, stdout, stderr) -> int:
         "duration_ms": int((time.time() - started) * 1000),
         "warnings_count": len(result.warnings),
     })
+    if result.error == "baseline_needs_video":
+        return 2
     return 0 if result.status == "ok" else 1
 
 

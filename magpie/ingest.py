@@ -47,12 +47,16 @@ def classify_source(s: str) -> Tuple[Optional[str], Optional[str]]:
     return None, "unsupported_input"
 
 
-def run_ingest(source, kb_dir, role, emitter: Emitter, settings) -> Result:
+def run_ingest(source, kb_dir, role, emitter: Emitter, settings, force: bool = False) -> Result:
     emitter.progress("queued", "queued")
     kind, err = classify_source(source)
+    if role == "baseline" and (kind != "video" or not Path(os.path.expanduser(source.strip())).is_file()):
+        return Result("failed", kind=kind, error="baseline_needs_video")
     if err:
         return Result("failed", kind=kind, error=err)
     fn = INGESTERS.get(kind)
+    if role == "baseline":
+        fn = _baseline_ingester(force)
     if fn is None:
         return Result("failed", kind=kind, error="not_implemented")
     err_stream = emitter.err if emitter.err is not None else sys.stderr
@@ -73,6 +77,14 @@ def run_ingest(source, kb_dir, role, emitter: Emitter, settings) -> Result:
         if hook.failed:
             result.warnings.append("index_not_updated")
     return result
+
+
+def _baseline_ingester(force: bool) -> Callable:
+    def run(source, kb_dir, role, emitter, settings):
+        from magpie import baseline
+        return baseline.run_baseline(os.path.expanduser(source.strip()), kb_dir, force, emitter,
+                                     settings=settings)
+    return run
 
 
 class _FilingEmitter:

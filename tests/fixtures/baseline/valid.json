@@ -1,0 +1,19 @@
+{"title": "Where we are today",
+ "summary": "A small retail team runs its own tooling and is starting to look at open models.",
+ "sections": {
+  "team_today": [
+   {"text": "The team builds and runs internal tools for stores.", "evidence": [{"at": "00:01"}]},
+   {"text": "A weekly demo is how work is shared.", "evidence": [{"frame": "f_0004.jpg"}]}],
+  "tools_and_models": [
+   {"text": "A local model answers in a terminal.", "evidence": [{"frame": "f_0004.jpg"}, {"at": "01:01"}]}],
+  "automation_today": [
+   {"text": "Reports are still assembled by hand.", "evidence": [{"at": "00:05"}]}],
+  "costs_and_invoices": [
+   {"text": "Invoices from the model vendor are a recurring topic.", "evidence": [{"frame": "f_0002.jpg"}]}],
+  "skills_technical": [],
+  "skills_business": [],
+  "pain_points": [
+   {"text": "Costs are hard to predict.", "evidence": [{"at": "00:12"}]}],
+  "opportunities": []},
+ "open_questions": ["Who owns the invoices?"],
+ "topics": ["costs-and-invoices", "automation"]}

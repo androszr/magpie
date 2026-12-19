@@ -13,10 +13,10 @@ import tempfile
 import time
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Union
 
 from magpie import frames as frames_mod
-from magpie import kb, toolpath, tools, transcribe as tr, understand as understand_mod
+from magpie import kb, kb_index, toolpath, tools, transcribe as tr, understand as understand_mod
 from magpie.analytics import track
 from magpie.claude import SubprocessClaude
 from magpie.progress import Result
@@ -35,6 +35,15 @@ WARNING_WORDS = {
     "visual_note_unknown_frame": "Claude cited a picture that was not offered; that line was dropped",
     "no_visual_notes": "Claude gave no usable description of the pictures",
 }
+
+
+class Prepared(NamedTuple):
+    """What one pass over a video produced, for a caller that wants to reuse it
+    (the baseline role asks Claude a second question about the same material)."""
+    segments: List[tr.Segment]
+    frames: List[frames_mod.Frame]
+    frames_dir: str
+    duration: float
 
 
 class VideoError(Exception):
@@ -115,7 +124,12 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
                  runner: Optional[Callable] = None, claude=None, locate: Optional[Callable] = None,
                  today: Optional[date] = None,
                  extra_front_matter: Optional[Dict[str, Any]] = None,
-                 extra_details: Optional[List[str]] = None) -> Result:
+                 extra_details: Optional[List[str]] = None,
+                 on_prepared: Optional[Callable] = None,
+                 reuse_note: Optional[str] = None) -> Result:
+    """on_prepared(Prepared, note_path) runs while the frames folder still exists, after
+    the note is filed. reuse_note (an existing note's path) skips understanding and
+    filing: the transcript and frames are still prepared for on_prepared."""
     started = time.time()
     metadata = metadata or {}
     runner = runner or tools.quiet_runner
@@ -195,6 +209,12 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         except frames_mod.FramesError as e:
             return fail(e.reason)
         times = {f.name: f.t for f in frame_list}
+        if reuse_note:
+            if on_prepared:
+                on_prepared(Prepared(segments, frame_list, frames_dir, info.duration), reuse_note)
+            emitter.progress("done", str(reuse_note))
+            return Result("ok", note_path=str(reuse_note), kind=KIND, warnings=warnings,
+                          title=kb_index.read_note(reuse_note).title)
 
         # -- understanding
         stage = "understanding"
@@ -257,6 +277,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             path = kb.write_note(kb_dir, note)
         except (OSError, ValueError):
             return fail("kb_write_failed")
+        if on_prepared:
+            on_prepared(Prepared(segments, frame_list, frames_dir, info.duration), str(path))
     except Exception:
         track("video_ingest_failed", {"reason": "internal", "stage": stage})
         raise

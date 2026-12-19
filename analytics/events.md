@@ -34,3 +34,4 @@ Never the URL, path, title or note text.
 | `kb_reindex_failed` | a rebuild raised or left a page untouched | `trigger`, `reason` lock_timeout\|write_error\|markers_broken | Does the rebuild ever fail? | `live` |
 | `kb_searched` | `magpie search` runs | `terms_count`, `results_count`, `json` bool | Does search find things? | `live` |
 | `kb_opened` | `magpie open` opened the folder | none | Is the folder visited at all? | `live` |
+| `baseline_generated` | a `--role baseline` run ends | `outcome` written\|refused_exists\|invalid\|failed, `forced` bool, `claims`, `claims_dropped`, `empty_sections` 0-8, `frames`, `retried` bool, `duration_s` | Does the baseline role produce a well-evidenced page on the first try, and how often does it refuse or fail? | `live` |
