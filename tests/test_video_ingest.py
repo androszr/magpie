@@ -416,6 +416,21 @@ class FailureTests(Base):
         self.assertEqual((ev[-1]["reason"], ev[-1]["stage"]), (reason, stage))
         self.assertEqual(os.listdir(os.path.join(self.kb, "notes")) if os.path.isdir(self.kb) else [], [])
 
+    def test_playlist_file_is_refused_before_any_decode(self):
+        class T(FakeTools):
+            def __call__(s, argv, timeout=None, **kw):
+                if os.path.basename(argv[0]) == "ffprobe":
+                    s.calls.append(list(argv))
+                    data = json.loads((FIX / "ffprobe.json").read_text())
+                    data["format"]["format_name"] = "concat"
+                    return completed(json.dumps(data))
+                return FakeTools.__call__(s, argv, timeout)
+        claude = FakeClaude(UNDERSTANDING)
+        res, tools_, *_ = self.run_video(T(), claude=claude)
+        self.assert_failed(res, "unsupported_video_format", "transcribing")
+        self.assertEqual(tools_.names(), ["ffprobe"])
+        self.assertEqual(claude.calls, [])
+
     def test_transcribing(self):
         res, *_ = self.run_video(FakeTools(mw_fail=True))
         self.assert_failed(res, "transcribe_failed", "transcribing")

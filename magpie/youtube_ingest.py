@@ -405,12 +405,9 @@ def _fallback_prompt(meta: Dict[str, Any], body: str, error: str = "") -> str:
         .replace("@@WHY_FOCUS@@", understand.why_focus(WHY_FOCUS_AI)) \
         .replace("@@TOPICS@@", topics).replace("@@START@@", understand.START) \
         .replace("@@END@@", understand.END)
-    lines = ["Kind: video (captions and description only)"]
-    for label, key in (("Detected title", "title"), ("Channel", "channel"),
-                       ("Published", "published"), ("Duration", "duration")):
-        if meta.get(key):
-            lines.append("%s: %s" % (label, understand._defang(" ".join(str(meta[key]).split()))))
-    out = (head.rstrip() + "\n\n" + "\n".join(lines) + "\n\n" + understand.START + "\n"
+    details = understand.details_block(meta, understand.VIDEO_FIELDS)
+    out = (head.rstrip() + "\n\nKind: video (captions and description only)"
+           + ("\n\n" + details if details else "") + "\n\n" + understand.START + "\n"
            + understand._defang(body) + "\n" + understand.END + "\n")
     if error:
         out += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error

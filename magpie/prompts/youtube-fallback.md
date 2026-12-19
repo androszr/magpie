@@ -7,7 +7,7 @@ Answer with ONE JSON object and nothing else: no prose, no Markdown fence.
 
 The object has exactly these keys:
 
-- "title": string. A clear title for the video (the detected title below is a good start).
+- "title": string. A clear title for the video (the detected title in the item details below is a good start).
 - "summary": string. 3 to 6 sentences saying what the video is about, as far as the
   description and captions tell.
 - "why_it_matters": string. Why it matters for the mission above@@WHY_FOCUS@@.
