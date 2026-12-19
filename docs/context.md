@@ -57,6 +57,16 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   repo.
 - `magpie.tools`: the only module that imports `subprocess`; `magpie.claude`
   (the `claude -p` seam) runs through it.
+- `magpie.toolpath`: the only way to locate an external tool (`find_tool`
+  looks on PATH, then the Homebrew and user folders, so it works from the menu
+  bar). `scripts/bootstrap.sh` installs the tools; `magpie.doctor` checks them;
+  `magpie.ytdlp_update` is the weekly yt-dlp update. Decisions of 2026-12-19
+  (plan `goals/2026-12-19-magpie-foundation/plans/02-tools.md`): trafilatura via
+  Homebrew, not pipx; the bgutil plugin as the release zip in
+  `~/.config/yt-dlp/plugins/`, not pip (a `brew upgrade` wipes pip installs);
+  the provider in script mode under Deno, cloned at the plugin's tag into
+  `~/Library/Application Support/Magpie/tools/`; the pinned version
+  `BGUTIL_VERSION` lives in `scripts/bootstrap.sh` and `magpie/toolpath.py`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - `app/` (step 09) runs `bin/magpie ingest ... --json` and parses stdout.

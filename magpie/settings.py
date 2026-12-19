@@ -156,10 +156,11 @@ def _raw_for_update() -> Dict[str, Any]:
     return {}
 
 
-def set_value(key: str, raw: str) -> Any:
+def set_value(key: str, raw: str, track_change: bool = True) -> Any:
     value = coerce(key, raw)
     current = _raw_for_update()
     current[key] = value
     save(current)
-    track("settings_changed", {"key": key})
+    if track_change:
+        track("settings_changed", {"key": key})
     return value

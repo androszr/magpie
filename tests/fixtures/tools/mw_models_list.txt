@@ -1,0 +1,3 @@
+  ID                                            NAME                 SIZE  
+  whisperkit:openai_whisper-large-v3-v20240930  Large v3 Turbo       -     
+▸ parakeet-pro:nvidia_parakeet-v3_494MB         Parakeet v3 (494MB)  494 MB

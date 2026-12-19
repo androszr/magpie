@@ -9,6 +9,8 @@ import time
 from magpie import doctor as doctor_mod
 from magpie import ingest as ingest_mod
 from magpie import settings as settings_mod
+from magpie import toolpath
+from magpie import tools as tools_mod
 from magpie.analytics import track
 from magpie.progress import Emitter, Result
 
@@ -69,15 +71,15 @@ def _cmd_ingest(args, stdout, stderr) -> int:
 
 def _cmd_doctor(args, stdout, stderr) -> int:
     settings, _ = settings_mod.load()
-    checks = doctor_mod.run_checks(settings)
-    ok = all(c.ok for c in checks)
-    if args.json:
-        stdout.write(json.dumps({"ok": ok, "checks": [c.to_dict() for c in checks]},
-                                ensure_ascii=False) + "\n")
-    else:
-        for c in checks:
-            stdout.write("%s %s: %s\n" % ("ok  " if c.ok else "FAIL", c.name, c.detail))
-    return 0 if ok else 1
+    checks = doctor_mod.run_checks(tools_mod.default_runner, toolpath.find_tool, settings)
+    code = doctor_mod.exit_code(checks)
+    track("doctor_ran", {
+        "required_missing": sum(1 for c in checks if c.required and c.status == "missing"),
+        "recommended_missing": sum(1 for c in checks if not c.required and c.status != "found"),
+        "exit_code": code,
+    })
+    stdout.write(doctor_mod.render_json(checks) if args.json else doctor_mod.render_text(checks))
+    return code
 
 
 def _cmd_settings(args, stdout, stderr) -> int:

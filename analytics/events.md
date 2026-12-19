@@ -14,3 +14,6 @@ Never the URL, path, title or note text.
 | `ingest_started` | `magpie ingest` begins | `kind` article\|video\|unknown, `role` note\|baseline, `json` bool | How often is ingest used, and for what? | `live` |
 | `ingest_finished` | the result line is emitted | `kind`, `status` ok\|failed, `error` reason or null, `duration_ms`, `warnings_count` | Do runs finish, and which reason makes them fail? | `live` |
 | `settings_changed` | `magpie settings set` saves | `key` (a settings key name) | Which settings do people change? | `live` |
+| `doctor_ran` | `magpie doctor` runs | `required_missing` count, `recommended_missing` count, `exit_code` 0\|1 | How often is a required tool missing, and does it drop to zero after the bootstrap? | `live` |
+| `ytdlp_updated` | the weekly yt-dlp update succeeded | `method` brew\|self, `duration_ms` | Does the weekly update keep working? | `live` |
+| `ytdlp_update_failed` | the weekly yt-dlp update failed | `method` brew\|self\|none, `reason` not_found\|brew_missing\|timeout\|exit_nonzero\|error | How often does the update fail, and why? | `live` |
