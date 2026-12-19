@@ -90,7 +90,8 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `tests/fakes/fake_ytdlp.py`. Concurrency is `fcntl.flock` slot files plus a
   start-gap file in `<settings folder>/locks`. yt-dlp writes into a fresh 0700
   `.work-<id>-<random>` folder per run (Magpie's own stale ones, older than a slot wait plus two runs, are swept); its raw info JSON is never kept, only an allow-listed
-  `<id>.info.json`. On a refusal it falls back to captions + description. The
+  `<id>.info.json`. When YouTube refuses only the captions (a subtitle 429) it fetches the
+  video again without them; on any other refusal it falls back to captions + description. The
   hidden `magpie fetch-video` command exercises it.
 - Video pipeline (plan `goals/2026-12-19-magpie-foundation/plans/06-video-local.md`,
   2026-12-19): `magpie.video.ingest_video` (registered for `video` through
@@ -98,14 +99,21 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `magpie.transcribe` (ffmpeg pulls 16 kHz mono WAV; `mw transcribe --model <m>
   --format srt`, never `--persist`; only the engines in `LOCAL_ENGINES` are
   allowed and the check runs before any audio work) and `magpie.frames` (one
-  ffmpeg pass: `SCENE_THRESHOLD` 0.3, `FLOOR_SECONDS` 30, `MAX_FRAMES` 24, pictures
-  paired with `showinfo` times, a count mismatch is `frames_failed`). Claude
-  gets `--tools Read --add-dir <frames>` and names frames; code supplies times.
+  ffmpeg pass: `SCENE_THRESHOLD` 0.1 with a one-second gap, `mpdecimate`, a backup
+  picture every `FLOOR_SECONDS` 3, 1568 px, a cap that grows with the video
+  (`frame_cap`: 20 a minute, 120 to 2,400; backup pictures thinned first),
+  pictures paired with `showinfo` times, a count mismatch is `frames_failed`).
+  `understand.read_slides` has Claude (`--tools Read --add-dir <frames>`) read
+  every picture, 30 per call, beside the transcript of the same moment and
+  write down each slide's words; the final note call gets that record with no
+  tools, names frames; code supplies times. Only when no record could be made
+  does the final call (and the baseline call) Read at most `LOOK_FRAMES` 48
+  pictures itself. The record is kept on the transcript page under `## On screen`.
   Transcripts over 60,000 characters are summarised in 40,000-character pieces
   (at most 8). Decisions: ffmpeg 9 removed `-vsync`, so the pass uses
   `-fps_mode vfr`; the work folder (`magpie-video-*` in `$TMPDIR`) is removed in a
-  `finally`; thumbnails (480 px, at most 6, only cited frames) and
-  `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
+  `finally`; every kept frame, full size (shown in the note's `## Every frame`
+  timeline), and `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
   transcript. Reasons reuse `unsupported_input` and `not_found` for the plan's
   `unsupported_file` and `file_not_found`.
 - Knowledge base shape (plan `goals/2026-12-19-magpie-foundation/plans/04-kb-shape.md`,

@@ -143,6 +143,15 @@ def scrub(text: str) -> str:
     return "\n".join(kept[-40:])
 
 
+def captions_refused(text: str) -> bool:
+    """YouTube answered the subtitle request (only) with 429: the video itself may still come."""
+    # One line must name both: a "subtitle" line and a 429 elsewhere is not a caption refusal.
+    for line in (text or "").lower().splitlines():
+        if "subtitle" in line and ("http error 429" in line or "too many requests" in line):
+            return True
+    return False
+
+
 def classify(stderr_text: str) -> Reason:
     low = (stderr_text or "").lower()
     for reason, needles in _PATTERNS:
@@ -156,12 +165,6 @@ def classify(stderr_text: str) -> Reason:
 #: yt-dlp refusals a sign-in may get past (Dark Army's scouting reader, the same rule).
 _SIGN_IN_REASONS = (Reason.bot_check, Reason.sign_in_required, Reason.po_token,
                     Reason.rate_limited)
-
-
-def captions_refused(text: str) -> bool:
-    """A refused caption request (YouTube's 429) aborts the whole yt-dlp run."""
-    low = (text or "").lower()
-    return "subtitle" in low and ("429" in low or "too many requests" in low)
 
 
 def cookies_extracted(text: str) -> int:
@@ -506,7 +509,7 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                 seen_cookies = max(seen_cookies, cookies_extracted(text))
                 output_tail = text
                 video, captions, info_path, info = _collect(work, out_dir, video_id, True)
-                with_captions = True
+                first_text, with_captions = text, True
                 if video is None and code != 127 and captions_refused(text):
                     # The voice is transcribed locally anyway: fetch the video alone.
                     with_captions = False
@@ -540,6 +543,9 @@ def _run(result, out_dir, settings, runner, locate, updater, lock_dir, clock, sl
                         _fail(result, Reason.tool_missing)
                         return
                     reason = classify(text)
+                    if not with_captions and reason not in _FALLBACK_REASONS:
+                        # The retry's own words may say nothing useful: keep the first attempt's cause.
+                        reason = classify(first_text)
                     if reason is Reason.unknown and code == 0:
                         warnings.append("no_video_file")
                     result.reason = reason.value
@@ -603,4 +609,5 @@ def _track(result: DownloadResult, duration_ms: int) -> None:
         "height_bucket": _height_bucket(result.info) if result.status == "video" else "none",
         "duration_ms": duration_ms,
         "fell_back": result.status == "captions_only",
+        "captions_refused": "captions_refused" in result.warnings,
     })

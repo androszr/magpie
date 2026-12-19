@@ -79,7 +79,7 @@ class ProbeAndCutTests(unittest.TestCase):
             frames.probe("v.mp4", ffprobe="ffprobe", runner=FakeRunner(completed("nope")))
         self.assertEqual(cm.exception.reason, "unsupported_content")
 
-    def _cut(self, files, stderr):
+    def _cut(self, files, stderr, duration=0.0):
         d = tempfile.mkdtemp()
         fd = os.path.join(d, "frames")
 
@@ -88,12 +88,13 @@ class ProbeAndCutTests(unittest.TestCase):
             for n in files:
                 Path(fd, n).write_bytes(b"x")
             return completed(stderr=stderr)
-        return fd, frames.cut_frames("v.mp4", fd, ffmpeg="ffmpeg", runner=runner)
+        return fd, frames.cut_frames("v.mp4", fd, ffmpeg="ffmpeg", runner=runner, duration=duration)
 
     def test_cut_pairs_files_with_times(self):
-        fd, got = self._cut(["f_0001.jpg", "f_0002.jpg", "f_0003.jpg", "f_0004.jpg"],
-                            (FIX / "showinfo.txt").read_text())
+        fd, (got, cut) = self._cut(["f_0001.jpg", "f_0002.jpg", "f_0003.jpg", "f_0004.jpg"],
+                                   (FIX / "showinfo.txt").read_text())
         self.assertEqual([(f.name, f.t) for f in got][1], ("f_0002.jpg", 12.5))
+        self.assertEqual(cut, 4)
 
     def test_count_mismatch_is_frames_failed(self):
         with self.assertRaises(frames.FramesError) as cm:
@@ -103,9 +104,23 @@ class ProbeAndCutTests(unittest.TestCase):
     def test_over_the_cap_thins_and_deletes_files(self):
         names = ["f_%04d.jpg" % i for i in range(1, 151)]
         stderr = "\n".join("[Parsed_showinfo_2 @ 0x1] n: %d pts_time:%d.5" % (i, i) for i in range(150))
-        fd, got = self._cut(names, stderr)
+        fd, (got, cut) = self._cut(names, stderr)
         self.assertEqual(len(got), frames.MIN_FRAMES)  # 150 s may keep 120
+        self.assertEqual(cut, 150)
         self.assertEqual(sorted(os.listdir(fd)), sorted(f.name for f in got))
+
+    def test_the_probed_length_sets_the_cap(self):
+        names = ["f_%04d.jpg" % i for i in range(1, 151)]
+        stderr = "\n".join("[Parsed_showinfo_2 @ 0x1] n: %d pts_time:%d.5" % (i, i) for i in range(150))
+        fd, (got, cut) = self._cut(names, stderr, duration=600)  # ten minutes may keep 200
+        self.assertEqual((len(got), cut), (150, 150))
+
+    def test_five_digit_names_are_paired(self):
+        names = ["f_9999.jpg", "f_10000.jpg"]
+        stderr = "\n".join("[Parsed_showinfo_2 @ 0x1] n: %d pts_time:%d" % (i, i) for i in range(2))
+        fd, (got, cut) = self._cut(names, stderr)
+        self.assertEqual([f.name for f in got], ["f_9999.jpg", "f_10000.jpg"])
+        self.assertEqual([f.t for f in got], [0.0, 1.0])
 
 
 

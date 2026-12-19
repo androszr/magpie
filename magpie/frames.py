@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Callable, List, NamedTuple, Sequence, TypeVar
+from typing import Callable, List, NamedTuple, Sequence, Tuple, TypeVar
 
 from magpie import tools
 
@@ -20,8 +20,9 @@ from magpie import tools
 # MIN_FRAMES, never more than MAX_FRAMES (two hours' worth). Only a video
 # that changes more than that loses any, and then the 3-second backup
 # pictures go first (on a talk they are mostly the speaker), slide changes
-# last. Claude is offered at most LOOK_FRAMES of them, chosen the same way;
-# the note keeps every one.
+# last. The note keeps every one, and every one is read and its slide written
+# down (understand.read_slides). Only when that written record could not be
+# made does Claude open pictures itself: at most LOOK_FRAMES, chosen the same way.
 SCENE_THRESHOLD = 0.1
 SCENE_GAP_SECONDS = 1
 FLOOR_SECONDS = 3
@@ -151,7 +152,12 @@ def look_frames(frames: Sequence[Frame]) -> List[Frame]:
     return thin_for_cap(frames, LOOK_FRAMES)
 
 
-def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = tools.quiet_runner) -> List[Frame]:
+_FRAME_FILE = re.compile(r"^f_(\d{4,})\.jpg$")
+
+
+def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = tools.quiet_runner,
+               duration: float = 0.0) -> Tuple[List[Frame], int]:
+    """`(kept frames, how many ffmpeg cut before thinning)`."""
     os.makedirs(frames_dir, exist_ok=True)
     try:
         proc = runner(build_ffmpeg_args(ffmpeg, video, frames_dir), timeout=FRAMES_TIMEOUT)
@@ -159,12 +165,13 @@ def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = t
         raise FramesError("frames_failed", "ffmpeg did not run")
     if proc.returncode != 0:
         raise FramesError("frames_failed", "ffmpeg failed")
-    files = sorted(f for f in os.listdir(frames_dir) if re.match(r"^f_\d{4}\.jpg$", f))
+    files = sorted((f for f in os.listdir(frames_dir) if _FRAME_FILE.match(f)),
+                   key=lambda f: int(_FRAME_FILE.match(f).group(1)))
     times = parse_showinfo(proc.stderr)
     if not files or len(files) != len(times):
         raise FramesError("frames_failed", "%d pictures but %d times" % (len(files), len(times)))
     frames = [Frame(n, t) for n, t in zip(files, times)]
-    keep = thin_for_cap(frames, frame_cap(frames[-1].t))
+    keep = thin_for_cap(frames, frame_cap(duration if duration > 0 else frames[-1].t))
     keep_names = {f.name for f in keep}
     for f in frames:
         if f.name not in keep_names:
@@ -172,4 +179,4 @@ def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = t
                 os.unlink(os.path.join(frames_dir, f.name))
             except OSError:
                 raise FramesError("frames_failed", "could not thin the pictures")
-    return keep
+    return keep, len(frames)

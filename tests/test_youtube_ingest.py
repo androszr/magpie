@@ -90,6 +90,8 @@ class Base(unittest.TestCase):
         self.lines = lines
         result = [l for l in lines if l["event"] == "result"][0]
         stages = [l["stage"] for l in lines if l["event"] == "progress"]
+        # several lines of one stage (the per-batch slide-reading lines) are one step
+        stages = [s for i, s in enumerate(stages) if i == 0 or s != stages[i - 1]]
         self.check_hygiene(out.getvalue(), err.getvalue())
         return code, stages, result
 
@@ -166,13 +168,18 @@ class FullIngestTests(Base):
 
     def test_claude_gets_the_transcript_first_and_captions_as_context_only(self):
         self.run_cli(SHARE)
-        prompt = self.claude.calls[0]["prompt"]
+        final = [c for c in self.claude.calls if c["kind"] == "final"]
+        prompt = final[0]["prompt"]
         self.assertLess(prompt.index("Transcript:"), prompt.index("context only"))
         self.assertIn("welcome to the retail lab today we compare model costs & the migration plan",
                       prompt[prompt.index("context only"):])
         self.assertIn("the transcript above is the primary source", prompt)
         self.assertIn('Open models: "cheaper" retail AI', prompt)
-        self.assertEqual(len(self.claude.calls[0]["add_dirs"]), 1)
+        # the final call works from the written slide record: no tools, no folder
+        self.assertEqual((final[0]["add_dirs"], final[0]["no_tools"]), ([], True))
+        slide_calls = [c for c in self.claude.calls if c["kind"] == "slides"]
+        self.assertEqual(len(slide_calls), 1)
+        self.assertEqual(len(slide_calls[0]["add_dirs"]), 1)
 
     def test_captions_standing_in_for_the_transcript_keep_their_timings(self):
         real_locate = youtube_ingest.SEAMS["locate"]
@@ -185,6 +192,12 @@ class FullIngestTests(Base):
         self.assertIn("[00:02] today we compare model costs", transcript)
         self.assertIn("[00:04] & the migration plan", transcript)
         self.assertEqual(transcript.count("welcome to the retail lab"), 1)
+
+    def test_refused_captions_say_so_and_still_file_the_video(self):
+        code, _, result = self.run_cli(SHARE, mode="subs_refused")
+        self.assertEqual((code, result["status"]), (0, "ok"))
+        self.assertTrue(any("YouTube refused the captions" in w for w in result["warnings"]))
+        self.assertEqual(len(kb_index.list_notes(self.kb)), 1)
 
     def test_a_failed_update_is_a_warning_not_a_failure(self):
         self.updater_warning = "ytdlp_update_failed"
@@ -281,7 +294,7 @@ class DuplicateTests(Base):
         self.assertEqual(len(self.ytdlp_calls()), calls_before)
         self.assertEqual(self.updater_calls, updates_before)
         self.assertEqual(len(kb_index.list_notes(self.kb)), 1)
-        self.assertEqual(len(self.claude.calls), 1)
+        self.assertEqual([c["kind"] for c in self.claude.calls], ["slides", "final"])
 
     def test_duplicate_of_a_captions_only_note_says_so(self):
         self.run_cli(SHARE, mode="bot_check")
