@@ -22,6 +22,7 @@ struct PopoverView: View {
         }
         .padding(Signal.Space.lg)
         .frame(width: 380)
+        .background(Signal.glassSmoke)
         .magpieGlass(in: Rectangle(), tint: Signal.glassTint, fallback: Signal.canvas)
         .environment(\.colorScheme, .dark)
         .background(WindowVisibility(
@@ -239,7 +240,8 @@ private struct StageCard: View {
                 Text(job.title ?? job.input)
                     .font(Signal.prose(13, weight: .semibold))
                     .foregroundStyle(Signal.text)
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(2).truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Signal.Space.xs)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let seconds = Int(context.date.timeIntervalSince(job.startedAt ?? job.createdAt))
@@ -304,7 +306,8 @@ private struct JobRow: View {
                 Text(job.title ?? job.input)
                     .font(Signal.prose(12, weight: .medium))
                     .foregroundStyle(Signal.text)
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(2).truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
                 statusLine
             }
             Spacer(minLength: Signal.Space.xs)

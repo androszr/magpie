@@ -167,8 +167,12 @@ struct SignalIconButton: View {
 // MARK: Liquid Glass
 
 extension Signal {
-    /// The tint laid over the popover's glass: Magpie's green, kept light so text stays legible.
-    static let glassTint = accent.opacity(0.22)
+    /// The tint laid into the popover's glass: a deep Signal green, so the glass reads as
+    /// smoked phosphor rather than milky grey over a light menu bar or wallpaper.
+    static let glassTint = Color(red: 10 / 255, green: 46 / 255, blue: 28 / 255).opacity(0.55)
+    /// A dark smoke over the glass, under the content: keeps the canvas dark (the Signal
+    /// look) while the glass still shows the desktop's light at the edges.
+    static let glassSmoke = canvas.opacity(0.55)
     /// The darker well inside the glass that holds a running job (content, not glass).
     static let glassWell = Color.black.opacity(0.28)
     /// A quiet capsule fill for buttons that sit on the glass (never glass on glass).
@@ -205,10 +209,13 @@ struct GlassChipButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 12, weight: .medium))
-                if let title { Text(title).font(Signal.prose(12, weight: .medium)) }
+                if let title {
+                    Text(title).font(Signal.prose(12, weight: .medium))
+                        .lineLimit(1).fixedSize()
+                }
             }
             .foregroundStyle(tint)
-            .padding(.horizontal, title == nil ? 0 : 11)
+            .padding(.horizontal, title == nil ? 0 : 9)
             .frame(minWidth: 32, minHeight: 30)
             .background(Capsule().fill(hovered ? Color.white.opacity(0.16) : Signal.glassChip))
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
