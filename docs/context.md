@@ -244,6 +244,11 @@ Decisions, all 2026-12-19:
 - The Claude child process has `ANTHROPIC_API_KEY` stripped from its
   environment, so the CLI always uses the Mac's own sign-in (plan
   `goals/2026-12-19-magpie-foundation/plans/01-foundation.md`).
+- The Claude child runs with `--restricted` and always from an empty temporary
+  folder (`magpie/claude.py` makes one when the caller gave none), so the
+  person's own Claude settings, allow rules and hooks never apply to a call
+  reading outside text; `--bare` is rejected because it disables the Mac's
+  sign-in (plan `plans/2026-12-19-lock-down-claude-call.md`).
 - The five iOS build, test and guard gates and the two iOS workflows were
   removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
   stay on disk, dormant, and nothing runs them (same plan).

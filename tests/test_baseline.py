@@ -152,6 +152,14 @@ class RunTests(Base):
             self.assertRegex(l, r"\(at \d\d:\d\d|frame at")
         self.assertIn("A local model answers in a terminal. (at 01:01; frame at 01:01)", text)
 
+    def test_claude_runs_in_an_empty_folder(self):
+        code, lines, tools, claude = self.go(UNDERSTANDING, VALID)
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(claude.calls)
+        for call in claude.calls:
+            self.assertIsNotNone(call["cwd"])
+            self.assertEqual(call["cwd_entries"], [])
+
     def test_empty_section_line(self):
         self.go(UNDERSTANDING, VALID)
         self.assertIn("## Staff skills: technical\n\n" + baseline.EMPTY, self.page())

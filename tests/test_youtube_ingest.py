@@ -215,6 +215,8 @@ class FallbackTests(Base):
         call = self.claude.calls[0]
         self.assertEqual(call["add_dirs"], [])
         self.assertTrue(call["no_tools"])
+        self.assertIsNotNone(call["cwd"])
+        self.assertEqual(call["cwd_entries"], [])
         self.assertEqual(self.fake_tools.calls, [])  # no mw, no ffmpeg, no ffprobe
 
     def test_fallback_note_carries_a_summary_line_and_no_baseline(self):
