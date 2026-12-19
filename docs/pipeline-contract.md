@@ -59,6 +59,31 @@ returning a result outside this contract; the cause on stderr).
 check. `2` usage error (no subcommand, a missing source, an unknown setting or
 an invalid setting value); usage goes to stderr.
 
+## Doctor
+
+`bin/magpie doctor [--json]` lists each outside tool as `found`, `MISSING` or
+`warn` with its version, path and a one-line fix, then `All required tools
+found.` or `Missing required tools: a, b.` With `--json` it prints one line:
+
+```
+{"event": "doctor", "ok": true, "tools": [{"name", "required", "status", "path", "version", "detail", "hint"}]}
+```
+
+`status` is `found`, `missing` or `warn`. Required (`missing` makes exit 1):
+claude, yt-dlp, ffmpeg, ffprobe, js-runtime, mw (with a local model),
+trafilatura. Recommended (`warn`, exit stays 0): pot-plugin, pot-provider,
+transcribe-model, browser. Exit `0` all required found, `1` a required tool
+missing, `2` bad usage.
+
+## Tool update
+
+Before fetching a video, an ingester emits the `updating_tools` stage and may
+call `magpie.ytdlp_update.maybe_update`, which upgrades yt-dlp when the
+`ytdlp_last_update` setting is more than seven days old. A failure never fails
+the ingest: it adds the warning code `ytdlp_update_failed` to the result's
+`warnings` and leaves the date unchanged. If the update worked but the date
+could not be saved, the warning is `ytdlp_update_date_not_saved` instead.
+
 ## Human mode
 
 Without `--json`: progress as `[stage] message` on stderr; on success the note
