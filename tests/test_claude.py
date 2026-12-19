@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from magpie.claude import ClaudeError, SubprocessClaude, extract_json
+from magpie.claude import ClaudeError, ISOLATION_FLAGS, SubprocessClaude, extract_json
 
 from tests.fakes import FakeRunner, completed
 
@@ -20,10 +20,31 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(res.text, "hi")
         call = runner.calls[0]
         self.assertEqual(call["argv"], ["claude", "-p", "--output-format", "json",
-                                        "--tools", "Read", "--strict-mcp-config",
-                                        "--permission-prompts", "none"])
+                                        "--setting-sources", "", "--strict-mcp-config",
+                                        "--permission-prompts", "none",
+                                        "--tools", "Read"])
         self.assertEqual(call["input"], "the prompt")
         self.assertEqual(call["timeout"], 900)
+
+    def test_no_tools_exact_argv(self):
+        runner = FakeRunner(completed(ok_stdout()))
+        SubprocessClaude(runner=runner).run("p", no_tools=True, cwd="/empty")
+        self.assertEqual(runner.calls[0]["argv"], [
+            "claude", "-p", "--output-format", "json", "--setting-sources", "",
+            "--strict-mcp-config", "--permission-prompts", "none", "--tools", ""])
+
+    def test_every_mode_loads_no_setting_sources(self):
+        for no_tools, dirs in ((True, ()), (False, ()), (False, ["/frames"])):
+            runner = FakeRunner(completed(ok_stdout()))
+            SubprocessClaude(runner=runner).run("p", no_tools=no_tools, add_dirs=dirs,
+                                                cwd="/empty")
+            argv = runner.calls[0]["argv"]
+            self.assertEqual(argv.count("--setting-sources"), 1)
+            self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
+            self.assertEqual(argv[4:9], list(ISOLATION_FLAGS))
+            for bad in ("--bare", "--settings", "--allowed-tools", "--allowedTools",
+                        "--dangerously-skip-permissions", "--permission-mode"):
+                self.assertNotIn(bad, argv)
 
     def test_no_tools_argv_blocks_builtin_tools_mcp_and_prompts(self):
         runner = FakeRunner(completed(ok_stdout()))
