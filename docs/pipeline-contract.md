@@ -84,6 +84,12 @@ the ingest: it adds the warning code `ytdlp_update_failed` to the result's
 `warnings` and leaves the date unchanged. If the update worked but the date
 could not be saved, the warning is `ytdlp_update_date_not_saved` instead.
 
+Every yt-dlp call adds `magpie.toolpath.ytdlp_pot_args()`: the provider lives in
+Magpie's tools folder, not yt-dlp's default `~/bgutil-ytdlp-pot-provider`, and a
+menu-bar child has no deno or node on PATH, so without
+`--extractor-args youtubepot-bgutilscript:server_home=…` and `--js-runtimes`
+the fetch runs with no PO token and says nothing.
+
 ## Human mode
 
 Without `--json`: progress as `[stage] message` on stderr; on success the note

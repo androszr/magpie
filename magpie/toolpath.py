@@ -53,3 +53,20 @@ def find_tool(name: str, path_env: Optional[str] = None, known_dirs=None,
 
 def is_homebrew_install(path: str) -> bool:
     return "/Cellar/" in os.path.realpath(path)
+
+
+def ytdlp_pot_args(locate=find_tool, server_home: Optional[str] = None) -> List[str]:
+    """yt-dlp arguments that point the bgutil script provider at Magpie's copy.
+
+    The provider is cloned outside yt-dlp's default `~/bgutil-ytdlp-pot-provider`,
+    and a menu-bar child's PATH holds no deno or node, so without these a fetch
+    silently runs with no PO token. Every yt-dlp call adds them.
+    """
+    home = server_home if server_home is not None else BGUTIL_SERVER_HOME
+    args = ["--extractor-args", "youtubepot-bgutilscript:server_home=%s" % home]
+    for runtime in ("deno", "node"):
+        path = locate(runtime)
+        if path:
+            args += ["--js-runtimes", "%s:%s" % (runtime, path)]
+            break
+    return args

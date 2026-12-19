@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 from magpie import toolpath
 
@@ -59,7 +60,21 @@ class FindToolTests(unittest.TestCase):
 
     def test_constants(self):
         self.assertEqual(toolpath.BGUTIL_VERSION, "2.0.2")
+        script = (Path(__file__).resolve().parent.parent / "scripts" / "bootstrap.sh").read_text()
+        self.assertIn("\nBGUTIL_VERSION=%s\n" % toolpath.BGUTIL_VERSION, script)
         self.assertTrue(toolpath.BGUTIL_SERVER_HOME.endswith("bgutil-ytdlp-pot-provider/server"))
+
+    def test_pot_args_point_at_magpie_provider_and_runtime(self):
+        paths = {"deno": "/opt/homebrew/bin/deno", "node": "/usr/local/bin/node"}
+        args = toolpath.ytdlp_pot_args(paths.get, server_home="/x/server")
+        self.assertEqual(args, ["--extractor-args", "youtubepot-bgutilscript:server_home=/x/server",
+                                "--js-runtimes", "deno:/opt/homebrew/bin/deno"])
+
+    def test_pot_args_fall_back_to_node_then_to_none(self):
+        self.assertEqual(toolpath.ytdlp_pot_args({"node": "/n"}.get, server_home="/s")[-2:],
+                         ["--js-runtimes", "node:/n"])
+        self.assertEqual(toolpath.ytdlp_pot_args(lambda n: None, server_home="/s"),
+                         ["--extractor-args", "youtubepot-bgutilscript:server_home=/s"])
 
 
 if __name__ == "__main__":
