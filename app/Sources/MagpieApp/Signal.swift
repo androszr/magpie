@@ -163,3 +163,59 @@ struct SignalIconButton: View {
         .onHover { hovered = $0 }
     }
 }
+
+// MARK: Liquid Glass
+
+extension Signal {
+    /// The tint laid over the popover's glass: Magpie's green, kept light so text stays legible.
+    static let glassTint = accent.opacity(0.22)
+    /// The darker well inside the glass that holds a running job (content, not glass).
+    static let glassWell = Color.black.opacity(0.28)
+    /// A quiet capsule fill for buttons that sit on the glass (never glass on glass).
+    static let glassChip = Color.white.opacity(0.08)
+}
+
+extension View {
+    /// Liquid Glass in `shape` on macOS 26 and later, tinted when asked; the opaque
+    /// Signal `fallback` fill on older systems, which have no glass material.
+    @ViewBuilder
+    func magpieGlass<S: Shape>(in shape: S, tint: Color? = nil, fallback: Color) -> some View {
+        if #available(macOS 26, *) {
+            if let tint {
+                self.glassEffect(.regular.tint(tint), in: shape)
+            } else {
+                self.glassEffect(.regular, in: shape)
+            }
+        } else {
+            self.background(shape.fill(fallback))
+        }
+    }
+}
+
+/// A capsule button that sits on the glass: icon, words and a hover brighten.
+struct GlassChipButton: View {
+    let icon: String
+    let title: String?
+    let help: String
+    var tint: Color = Signal.text
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12, weight: .medium))
+                if let title { Text(title).font(Signal.prose(12, weight: .medium)) }
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, title == nil ? 0 : 11)
+            .frame(minWidth: 32, minHeight: 30)
+            .background(Capsule().fill(hovered ? Color.white.opacity(0.16) : Signal.glassChip))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .onHover { hovered = $0 }
+    }
+}

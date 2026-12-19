@@ -181,6 +181,13 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `open -a Terminal`. The script starts `claude --permission-mode auto --add-dir <kb>` with
   `ANTHROPIC_API_KEY` unset. Nothing is written into the knowledge base except the index a
   first run builds.
+  Liquid Glass popover (2026-12-19, design C of the Dark Army canvas "Magpie — Liquid
+  Glass proposals"): on macOS 26+ the panel is `glassEffect(.regular.tint(accent))`
+  through `magpieGlass` in `Signal.swift`; older systems keep the opaque Signal canvas.
+  Nothing inside is glass of its own (no glass on glass): a dashed drop area (links and
+  video files can be dropped, `input_dropped`), a running job drawn as `StageCard` with
+  the steps from `MagpieCore.stageSteps` (video: Fetch, Transcribe, Frames, Understand,
+  File; article: Fetch, Read, Understand, File), and a footer of capsule buttons.
 
 The contract is `docs/pipeline-contract.md`.
 
