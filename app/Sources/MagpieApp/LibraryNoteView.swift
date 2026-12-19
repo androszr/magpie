@@ -4,6 +4,12 @@ import SwiftUI
 
 struct LibraryNoteView: View {
     @ObservedObject var library: LibraryStore
+    @State private var enlarged: EnlargedFrame?
+
+    private struct EnlargedFrame: Identifiable {
+        let index: Int
+        var id: Int { index }
+    }
 
     var body: some View {
         Group {
@@ -34,6 +40,10 @@ struct LibraryNoteView: View {
             }
         }
         .navigationTitle(library.documentTitle.isEmpty ? "Note" : library.documentTitle)
+        .onChange(of: library.selectedPath) { _, _ in enlarged = nil }
+        .sheet(item: $enlarged) { item in
+            FrameViewer(gallery: NoteImages.gallery(library.documentBlocks), start: item.index, load: localImage, onClose: { enlarged = nil })
+        }
         .toolbar {
             ToolbarItemGroup {
                 Button { library.goBack() } label: { Label("Back", systemImage: "chevron.left") }
@@ -44,6 +54,9 @@ struct LibraryNoteView: View {
                     if let p = library.selectedPath { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
                 } label: { Label("Show in Finder", systemImage: "folder") }
                     .disabled(library.selectedPath == nil)
+                if library.transcriptPath != nil {
+                    Button { library.openTranscript() } label: { Label("Transcript", systemImage: "text.quote") }
+                }
                 if let url = library.sourceLink {
                     Button { NSWorkspace.shared.open(url) } label: { Label("Source", systemImage: "link") }
                 }
@@ -66,11 +79,41 @@ struct LibraryNoteView: View {
             }
         case .image(let alt, let target):
             if let image = localImage(target) {
-                Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 360, alignment: .leading)
+                Button { enlarge(target) } label: {
+                    Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 360, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .help("Click to enlarge")
+                .accessibilityLabel("Enlarge frame \(alt)")
             } else {
                 Text(alt).font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func enlarge(_ target: String) {
+        let gallery = NoteImages.gallery(library.documentBlocks)
+        guard let i = NoteImages.index(of: target, in: gallery) else { return }
+        // The folded frames come after every body picture; the first one marks where they start.
+        let inEvery = library.documentBlocks.contains { block in
+            if case .heading(2, let inl) = block { return NoteDocument.plainText(inl).trimmingCharacters(in: .whitespaces).lowercased() == "every frame" }
+            return false
+        } && bodyImageCount() <= i
+        library.frameEnlarged(inEveryFrame: inEvery, galleryCount: gallery.count)
+        enlarged = EnlargedFrame(index: i)
+    }
+
+    private func bodyImageCount() -> Int {
+        var n = 0
+        var inFrames = false
+        for block in library.documentBlocks {
+            if case .heading(let level, let inl) = block {
+                if level == 2 { inFrames = NoteDocument.plainText(inl).trimmingCharacters(in: .whitespaces).lowercased() == "every frame" }
+                else if level < 2 { inFrames = false }
+            }
+            if !inFrames, case .image(_, let t) = block, NoteImages.isLocal(t) { n += 1 }
+        }
+        return n
     }
 
     /// A thumbnail only from a file under the note's own folder; nothing remote is ever loaded.
@@ -94,17 +137,18 @@ struct LibraryNoteView: View {
 
     private func attributed(_ inlines: [Inline]) -> AttributedString {
         var out = AttributedString()
+        let terms = library.highlightTerms
         for item in inlines {
             switch item {
-            case .text(let t): out += AttributedString(t)
+            case .text(let t): out += highlighted(t, terms: terms)
             case .bold(let t):
-                var a = AttributedString(t); a.inlinePresentationIntent = .stronglyEmphasized; out += a
+                var a = highlighted(t, terms: terms); a.inlinePresentationIntent = .stronglyEmphasized; out += a
             case .italic(let t):
-                var a = AttributedString(t); a.inlinePresentationIntent = .emphasized; out += a
+                var a = highlighted(t, terms: terms); a.inlinePresentationIntent = .emphasized; out += a
             case .code(let t):
-                var a = AttributedString(t); a.inlinePresentationIntent = .code; out += a
+                var a = highlighted(t, terms: terms); a.inlinePresentationIntent = .code; out += a
             case .link(let label, let target):
-                var a = AttributedString(label.isEmpty ? target : label)
+                var a = highlighted(label.isEmpty ? target : label, terms: terms)
                 let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? target
                 a.link = URL(string: "magpie-link:" + encoded)
                 out += a

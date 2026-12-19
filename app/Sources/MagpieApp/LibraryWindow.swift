@@ -30,6 +30,13 @@ struct LibraryWindow: View {
             }
         }
         .frame(minWidth: 900, minHeight: 560)
+        .background(
+            Button("Find") { library.requestSearchFocus() }
+                .keyboardShortcut("f", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        )
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 12) {
