@@ -82,6 +82,19 @@ final class QueueControllerTests: XCTestCase {
         XCTAssertEqual(s.jobs[0].state, .cancelled)
     }
 
+    func testRemoveDropsAFinishedRowFromTheListAndTheSavedHistory() {
+        let s = makeStore()
+        send(s, 1)
+        s.remove(s.jobs[0])
+        XCTAssertEqual(s.jobs.count, 1, "a running row keeps its place")
+        launcher.launches[0].onEvent(okResult())
+        launcher.launches[0].onExit(0, false, "")
+        s.remove(s.jobs[0])
+        XCTAssertTrue(s.jobs.isEmpty)
+        XCTAssertTrue(history.load().isEmpty, "the removal is saved")
+        XCTAssertEqual(opener.opened, [], "removing never opens or touches the note")
+    }
+
     func testOpenKnowledgeBaseOnlyWhenTheFolderExists() {
         let s = makeStore()
         s.applySettings(MagpieSettings(kbDir: "/kb"))

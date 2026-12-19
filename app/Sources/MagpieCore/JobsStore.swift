@@ -146,6 +146,23 @@ public final class JobsStore: ObservableObject {
         history.save(jobs)
     }
 
+    /// Take a finished, failed or cancelled job off the Recent list (the "x" on its row).
+    /// The note stays in the knowledge base; only the list entry goes.
+    public func remove(_ job: Job) {
+        let status: String
+        switch job.state {
+        case .succeeded: status = "ok"
+        case .failed: status = "failed"
+        case .cancelled: status = "cancelled"
+        default: return
+        }
+        guard queue.remove(id: job.id) else { return }
+        if highlightedJobID == job.id { highlightedJobID = nil }
+        sync()
+        history.save(jobs)
+        Analytics.track("job_removed", ["status": .string(status)])
+    }
+
     public func canOpenNote(_ job: Job) -> Bool {
         if case .succeeded(let path?, _, _) = job.state { return fileExists(path) }
         return false
