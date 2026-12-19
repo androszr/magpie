@@ -61,6 +61,8 @@ class ModelTests(unittest.TestCase):
         self.assertIn("-vn", a)
         self.assertLess(a.index("-protocol_whitelist"), a.index("-i"))
         self.assertEqual(a[a.index("-protocol_whitelist") + 1], "file")
+        self.assertLess(a.index("-format_whitelist"), a.index("-i"))
+        self.assertEqual(a[a.index("-format_whitelist") + 1], "mov,matroska")
 
 
 class SrtTests(unittest.TestCase):

@@ -115,7 +115,7 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `finally`; every kept frame, full size (shown in the note's `## Every frame`
   timeline), and `<stem>.transcript.md` live beside the note and `kb_index.list_notes` skips the
   transcript. Reasons reuse `unsupported_input` and `not_found` for the plan's
-  `unsupported_file` and `file_not_found`.
+  `unsupported_file` and `file_not_found`. Decision 2026-12-19 (`refuse-playlist-video-formats`): `magpie.media_input` is the one list of demuxers ffmpeg and ffprobe may open (`mov`, `matroska`); every call passes it as `-format_whitelist`, and `frames.probe` refuses anything else as `unsupported_video_format` before any decode.
 - Knowledge base shape (plan `goals/2026-12-19-magpie-foundation/plans/04-kb-shape.md`,
   2026-12-19, slug `kb-shape`): `magpie.topics` is the one list of the five
   topics; `magpie.kb_index` rebuilds `index.md`, `topics/<topic>.md` and each

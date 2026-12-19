@@ -6,7 +6,7 @@ import os
 import re
 from typing import Callable, List, NamedTuple, Sequence, Tuple, TypeVar
 
-from magpie import tools
+from magpie import media_input, tools
 
 # A talk is mostly slides: a slide change in a speaker-and-slides layout
 # scores well under 0.3, so the threshold is low; a one-second gap keeps a
@@ -56,17 +56,31 @@ class Frame(NamedTuple):
 
 
 def probe(video_path: str, *, ffprobe: str, runner: Callable = tools.quiet_runner) -> ProbeInfo:
-    argv = [ffprobe, "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_format", "-show_streams", str(video_path)]
+    argv = [ffprobe, "-v", "error", *media_input.input_guard_args(), "-of", "json",
+            "-show_format", "-show_streams", str(video_path)]
     try:
         proc = runner(argv, timeout=PROBE_TIMEOUT)
+        if media_input.WHITELIST_REFUSAL in (proc.stderr or "").lower():
+            raise FramesError("unsupported_video_format", "not a plain video file")
         data = json.loads(proc.stdout)
-        if proc.returncode != 0 or not isinstance(data, dict):
+        if not isinstance(data, dict):
+            raise ValueError("unreadable")
+        if (proc.returncode != 0 and not data.get("format")
+                and not media_input.allowed_demuxer_failed(proc.stderr)):
+            # With the format whitelist ffprobe skips a playlist's demuxer and
+            # answers an empty object with no allowed demuxer in stderr: the file
+            # is not a plain video. A mov or matroska demuxer that tried and
+            # failed (damaged file) stays unsupported_content below.
+            raise FramesError("unsupported_video_format", "not a plain video file")
+        if proc.returncode != 0:
             raise ValueError("unreadable")
     except (OSError, tools.TimeoutExpired, ValueError, TypeError):
         raise FramesError("unsupported_content", "ffprobe could not read the file")
     streams = [s for s in (data.get("streams") or []) if isinstance(s, dict)]
     kinds = [s.get("codec_type") for s in streams]
     fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    if not media_input.is_allowed_format(fmt.get("format_name")):
+        raise FramesError("unsupported_video_format", "not a plain video file")
     try:
         duration = float(fmt.get("duration"))
     except (TypeError, ValueError):
@@ -83,7 +97,7 @@ def select_filter() -> str:
 
 def build_ffmpeg_args(ffmpeg: str, video: str, frames_dir: str) -> List[str]:
     # The filter holds commas and quotes: one argv element, never a shell.
-    return [ffmpeg, "-nostdin", "-y", "-protocol_whitelist", "file", "-i", str(video), "-an", "-vf", select_filter(),
+    return [ffmpeg, "-nostdin", "-y", *media_input.input_guard_args(), "-i", str(video), "-an", "-vf", select_filter(),
             "-fps_mode", "vfr", "-q:v", "3", os.path.join(str(frames_dir), "f_%04d.jpg")]
 
 
