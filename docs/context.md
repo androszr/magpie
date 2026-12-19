@@ -152,6 +152,16 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   are not backfilled. The `youtube_ingest` captions fallback uses its own prompt: it files a
   summary line (derived from the summary when the answer has none) and whatever names or
   tags the answer carries, never a baseline relation.
+- Search index (plan `goals/2026-12-19-kb-upscale/plans/12-kb-index.md`, 2026-12-19):
+  `magpie.kb_db` keeps a derived SQLite FTS5 index outside the knowledge base
+  (`~/Library/Application Support/Magpie/index/<sha1 of kb path>.sqlite`, `MAGPIE_INDEX_DIR`
+  overrides, tests always set it), refreshed from file sizes and times before each query;
+  `magpie.textfold` is the one folding rule (`ł` is folded in code, FTS5 does not); search is
+  strict then loose (prefix) and falls back to the step 04 scan (`search.find`, `backend`
+  `fts|scan`, `MAGPIE_FORCE_SCAN=1`). `magpie.related` scores shared facts; `kb_index.rebuild`
+  writes `entities/` pages, `entities.md` and a `magpie:related` block per note, and warns
+  `search_index_not_updated` when the index is unusable. Commands: `search` (filters), `related`,
+  `list`, `facets`, `reindex --full`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain

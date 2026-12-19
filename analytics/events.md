@@ -38,7 +38,11 @@ Never the URL, path, title or note text.
 | `kb_terminal_opened` | `magpie terminal` (the menu's "Ask in Terminal") tried to open a Claude session on the knowledge base | `outcome` opened\|claude_missing\|open_failed | Is the knowledge base asked questions from the terminal, and does the launch work? | `live` |
 | `kb_reindexed` | the index and topic pages were rebuilt | `trigger` ingest\|command\|open, `notes_bucket` 0\|1-9\|10-49\|50+, `changed_count`, `duration_ms` | Is the automatic rebuild running, and how much does it touch? | `live` |
 | `kb_reindex_failed` | a rebuild raised or left a page untouched | `trigger`, `reason` lock_timeout\|write_error\|markers_broken | Does the rebuild ever fail? | `live` |
-| `kb_searched` | `magpie search` runs | `terms_count`, `results_count`, `json` bool | Does search find things? | `live` |
+| `kb_searched` | `magpie search` runs | `terms_count`, `results_count`, `json` bool, `backend` fts\|scan, `filters_count`, `loose_only` bool (every result came from the loose pass) | Does search find things, and does the index answer? | `live` |
+| `kb_index_refreshed` | a search-index refresh changed something, or a full rebuild ran | `mode` incremental\|full, `notes_bucket` 0\|1-9\|10-49\|50-499\|500+, `changed_count`, `chunks_count`, `duration_ms` | Does the index keep up, and how much does a refresh touch? | `live` |
+| `kb_index_failed` | the search index could not be used | `reason` corrupt\|locked\|no_fts5\|write_error | Does the index ever fail, so search falls back to the plain scan? | `live` |
+| `kb_related_shown` | `magpie related` answered | `results_count`, `duplicates_count` | Are related notes looked at, and are duplicates common? | `live` |
+| `kb_browsed` | `magpie list` or `magpie facets` ran | `view` list\|facets, `filters_count`, `backend` fts\|scan | Is the library browsed, and with filters? | `live` |
 | `kb_opened` | `magpie open` opened the folder | none | Is the folder visited at all? | `live` |
 | `baseline_generated` | a `--role baseline` run ends | `outcome` written\|refused_exists\|invalid\|failed, `forced` bool, `claims`, `claims_dropped`, `empty_sections` 0-8, `frames`, `retried` bool, `duration_s` | Does the baseline role produce a well-evidenced page on the first try, and how often does it refuse or fail? | `live` |
 | `app_rebuild_requested` | "Rebuild & Restart" is chosen from the menu-bar icon's right-click menu | `jobs_active` count | Is the rebuild shortcut used, and while jobs are running? | `live` |

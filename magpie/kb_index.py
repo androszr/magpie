@@ -60,6 +60,7 @@ class RebuildReport(NamedTuple):
     notes: int
     changed: List[str]
     warnings: List[str]
+    index: Optional[Dict[str, object]] = None
 
 
 # ---------------------------------------------------------------- reading
@@ -261,7 +262,7 @@ def _note_line(n: NoteMeta, prefix: str) -> str:
     return "- " + " — ".join(parts)
 
 
-def render_index(notes: List[NoteMeta], baseline_exists: bool) -> str:
+def render_index(notes: List[NoteMeta], baseline_exists: bool, entities_exist: bool = False) -> str:
     out = ["## Where we are today", ""]
     out.append("- [Where we are today](baseline.md)" if baseline_exists
                else "- Where we are today — *not yet written*")
@@ -270,6 +271,8 @@ def render_index(notes: List[NoteMeta], baseline_exists: bool) -> str:
         count = sum(1 for n in notes if t.slug in n.topics)
         out.append("- %s — %d note%s" % (_link(t.name, "topics/%s.md" % t.slug), count,
                                          "" if count == 1 else "s"))
+    if entities_exist:
+        out.append("- %s" % _link("All vendors, models and tools", "entities.md"))
     out += ["", "## Latest notes", ""]
     if notes:
         out += [_note_line(n, "") for n in notes[:INDEX_LATEST]]
@@ -382,7 +385,158 @@ def _put_block(path: Path, body: str, name: str, title: str, rel: str,
         changed.append(rel)
 
 
-def rebuild(kb_dir) -> RebuildReport:
+ENTITY_KINDS = (("vendor", "Vendor", "Vendors"), ("model", "Model", "Models"),
+                ("tool", "Tool", "Tools"))
+RELATED_MAX = 8
+
+
+def _entity_groups(notes: List[NoteMeta]):
+    """{kind: {key: (display name, [notes newest first])}} from the notes' own facts."""
+    from magpie import entities
+    out = {}
+    for kind, _, _ in ENTITY_KINDS:
+        names: Dict[str, Dict[str, int]] = {}
+        members: Dict[str, List[NoteMeta]] = {}
+        for n in notes:
+            seen = set()
+            for name in getattr(n, kind + "s"):
+                key = entities.entity_key(name)
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                names.setdefault(key, {})[name] = names.setdefault(key, {}).get(name, 0) + 1
+                members.setdefault(key, []).append(n)
+        out[kind] = {k: (sorted(v.items(), key=lambda kv: (-kv[1], kv[0]))[0][0], members[k])
+                     for k, v in names.items()}
+    return out
+
+
+def _entity_files(kind: str, groups) -> Dict[str, str]:
+    """{key: file name}: a slug per fact, a numeric suffix only when two facts share one."""
+    from magpie import kb
+    used: Dict[str, int] = {}
+    files: Dict[str, str] = {}
+    for key in sorted(groups):
+        slug = kb.slugify(groups[key][0])
+        if slug == "untitled":
+            slug = key[:40] or "untitled"
+        base = "%s-%s" % (kind, slug)
+        used[base] = used.get(base, 0) + 1
+        files[key] = "%s.md" % (base if used[base] == 1 else "%s-%d" % (base, used[base]))
+    return files
+
+
+def render_entity(label: str, members: List[NoteMeta]) -> str:
+    out = [label, "", "%d note%s" % (len(members), "" if len(members) == 1 else "s"), ""]
+    out += [_note_line(n, "../") for n in members]
+    out += ["", "[All vendors, models and tools](../entities.md)"]
+    return "\n".join(out)
+
+
+def render_entities(groups, files, existing) -> str:
+    out: List[str] = []
+    for kind, _, plural in ENTITY_KINDS:
+        out += ["## %s" % plural, ""]
+        rows = sorted(groups[kind].items(), key=lambda kv: (-len(kv[1][1]), kv[1][0].casefold()))
+        if not rows:
+            out.append("_None yet._")
+        for key, (name, members) in rows:
+            count = "%d note%s" % (len(members), "" if len(members) == 1 else "s")
+            if files[kind][key] in existing:
+                out.append("- %s — %s" % (_link(name, "entities/" + files[kind][key]), count))
+            else:
+                out.append("- %s — %s" % (_esc(name), count))
+        out.append("")
+    return "\n".join(out).rstrip("\n")
+
+
+def render_related_block(items) -> str:
+    out = ["## Related notes", ""]
+    if not items:
+        out.append("_None yet._")
+    for r in items:
+        file = r.path.split("/", 1)[1] if "/" in r.path else r.path
+        bits = ["possible duplicate"] if r.duplicate else []
+        if r.names:
+            bits.append("shares " + ", ".join(r.names))
+        line = "- " + _link(r.title, file)
+        out.append(line + (" — " + " — ".join(bits) if bits else ""))
+    return "\n".join(out)
+
+
+def _put_related(path: Path, body: str, title: str, rel: str,
+                 changed: List[str], warnings: List[str]) -> None:
+    """Like _put_block, but a first block lands right after the topics block."""
+    try:
+        existing = _read(path)
+    except _Unreadable:
+        warnings.append("unreadable:%s" % rel)
+        return
+    new = None
+    if existing is not None:
+        lines = existing.split("\n")
+        has_related = any(_marker_re("related", "start").match(l) or _marker_re("related", "end").match(l)
+                          for l in lines)
+        ends = [i for i, l in enumerate(lines) if _marker_re("topics", "end").match(l)]
+        starts = [i for i, l in enumerate(lines) if _marker_re("topics", "start").match(l)]
+        if not has_related and len(ends) == 1 and len(starts) == 1 and starts[0] < ends[0]:
+            block = splice_block(None, body, "related", title)
+            block_lines = block[block.index("<!-- magpie:related:start"):].rstrip("\n").split("\n")
+            new = "\n".join(lines[:ends[0] + 1] + [""] + block_lines + lines[ends[0] + 1:])
+    if new is None:
+        new = splice_block(existing, body, "related", title)
+    if new is None:
+        warnings.append("markers_broken:%s" % rel)
+        return
+    if write_if_changed(path, new):
+        changed.append(rel)
+
+
+def _refresh_index(kb: Path, notes: List[NoteMeta], full: bool, changed: List[str],
+                   warnings: List[str]):
+    """Index, entity pages and related blocks. Never raises: trouble is a warning."""
+    from magpie import kb_db, related as related_mod
+    import sqlite3
+    try:
+        conn = kb_db.open_index(kb)
+    except kb_db.IndexUnavailable:
+        warnings.append("search_index_not_updated")
+        return None
+    try:
+        rep = kb_db.rebuild_all(kb, conn) if full else kb_db.refresh(kb, conn)
+        groups = _entity_groups(notes)
+        files = {kind: _entity_files(kind, groups[kind]) for kind, _, _ in ENTITY_KINDS}
+        edir = kb / "entities"
+        existing = set(os.listdir(str(edir))) if edir.is_dir() else set()
+        for kind, label, _ in ENTITY_KINDS:
+            for key, (name, members) in groups[kind].items():
+                file = files[kind][key]
+                if len(members) >= 2 or file in existing:
+                    edir.mkdir(exist_ok=True)
+                    _put_block(kb / "entities" / file, render_entity(label, members), "generated",
+                               name, "entities/" + file, changed, warnings)
+                    existing.add(file)
+        _put_block(kb / "entities.md", render_entities(groups, files, existing), "generated",
+                   "Vendors, models and tools", "entities.md", changed, warnings)
+        touched = False
+        for n in notes:
+            items = related_mod.related(conn, n.rel_path, RELATED_MAX)
+            before = len(changed)
+            _put_related(kb / n.rel_path, render_related_block(items), n.title, n.rel_path,
+                         changed, warnings)
+            touched = touched or len(changed) > before
+        if touched:
+            rep2 = kb_db.refresh(kb, conn)  # the new blocks are not indexed; only sizes and times move
+            rep = rep._replace(chunks=rep2.chunks)
+        return {"backend": "fts", "notes": rep.notes, "chunks": rep.chunks}
+    except (kb_db.IndexUnavailable, sqlite3.Error):
+        warnings.append("search_index_not_updated")
+        return None
+    finally:
+        conn.close()
+
+
+def rebuild(kb_dir, full: bool = False) -> RebuildReport:
     kb = Path(kb_dir)
     (kb / "notes").mkdir(parents=True, exist_ok=True)
     (kb / "topics").mkdir(parents=True, exist_ok=True)
@@ -398,9 +552,13 @@ def rebuild(kb_dir) -> RebuildReport:
         for t in TOPICS:
             _put_block(kb / "topics" / ("%s.md" % t.slug), render_topic(t, notes),
                        "generated", t.name, "topics/%s.md" % t.slug, changed, warnings)
-        _put_block(kb / "index.md", render_index(notes, (kb / "baseline.md").is_file()),
+        index_info = _refresh_index(kb, notes, full, changed, warnings)
+        _put_block(kb / "index.md",
+                   render_index(notes, (kb / "baseline.md").is_file(), (kb / "entities.md").is_file()),
                    "generated", "Magpie knowledge base", "index.md", changed, warnings)
-    return RebuildReport(len(notes), changed, warnings)
+    if index_info is None:
+        index_info = {"backend": "scan", "notes": len(notes), "chunks": 0}
+    return RebuildReport(len(notes), changed, warnings, index_info)
 
 
 # ---------------------------------------------------------------- tracked entry points
@@ -409,11 +567,11 @@ def _bucket(n: int) -> str:
     return "0" if n == 0 else "1-9" if n < 10 else "10-49" if n < 50 else "50+"
 
 
-def rebuild_tracked(kb_dir, trigger: str) -> RebuildReport:
+def rebuild_tracked(kb_dir, trigger: str, full: bool = False) -> RebuildReport:
     """rebuild(), recording the anonymous counts. Raises what rebuild raises."""
     started = time.time()
     try:
-        report = rebuild(kb_dir)
+        report = rebuild(kb_dir, True) if full else rebuild(kb_dir)
     except KbLockTimeout:
         track("kb_reindex_failed", {"trigger": trigger, "reason": "lock_timeout"})
         raise
@@ -429,9 +587,9 @@ def rebuild_tracked(kb_dir, trigger: str) -> RebuildReport:
     return report
 
 
-def run_reindex(kb_dir, trigger: str, as_json: bool, stdout, stderr) -> int:
+def run_reindex(kb_dir, trigger: str, as_json: bool, stdout, stderr, full: bool = False) -> int:
     try:
-        report = rebuild_tracked(kb_dir, trigger)
+        report = rebuild_tracked(kb_dir, trigger, full)
     except (KbLockTimeout, OSError, ValueError) as e:
         code = "lock_timeout" if isinstance(e, KbLockTimeout) else "write_error"
         if as_json and stdout is not None:
@@ -440,7 +598,7 @@ def run_reindex(kb_dir, trigger: str, as_json: bool, stdout, stderr) -> int:
         return 1
     if as_json and stdout is not None:
         stdout.write(json.dumps({"notes": report.notes, "changed": report.changed,
-                                 "warnings": report.warnings}, ensure_ascii=False) + "\n")
+                                 "warnings": report.warnings, "index": report.index}, ensure_ascii=False) + "\n")
     elif stdout is not None:
         stdout.write("Rebuilt index and %d topic pages from %d notes (%d files changed)\n"
                      % (len(TOPICS), report.notes, len(report.changed)))
