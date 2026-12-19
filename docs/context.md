@@ -286,6 +286,9 @@ Decisions, all 2026-12-19:
 - The five iOS build, test and guard gates and the two iOS workflows were
   removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
   stay on disk, dormant, and nothing runs them (same plan).
+  Their tests in `scripts/tests/` are not a gate either: no plan lists them as an
+  acceptance criterion, and the two that read the real tree skip while the repo
+  has no `ios/` folder.
 
 ## Conventions
 

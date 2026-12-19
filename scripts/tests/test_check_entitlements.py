@@ -2,7 +2,8 @@
 
 Every case runs the guard as a subprocess against doctored copies in a temp
 directory, through its path arguments — the real entitlements are never
-written. The one no-argument case reads the real tree and must stay green.
+written. The one no-argument case reads the real tree and must stay green; it is
+skipped when the repo has no `ios/` folder.
 """
 
 import os
@@ -14,6 +15,7 @@ import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO_ROOT, 'scripts', 'check-entitlements.py')
+HAS_IOS_TREE = os.path.isdir(os.path.join(REPO_ROOT, 'ios'))
 
 
 def run(*paths: str, cwd: str = REPO_ROOT) -> subprocess.CompletedProcess:
@@ -130,6 +132,7 @@ class CheckEntitlementsTests(unittest.TestCase):
         self.assertFails(result)
         self.assertIn('pass exactly two entitlements paths, or none', result.stdout)
 
+    @unittest.skipUnless(HAS_IOS_TREE, 'no ios/ folder in this repo; the real-tree check has nothing to read')
     def test_no_arguments_checks_the_real_tree_and_passes(self) -> None:
         self.assertPasses(run())
 
