@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Callable, List, NamedTuple, Sequence, TypeVar
+from typing import Callable, List, NamedTuple, Sequence, Tuple, TypeVar
 
-from magpie import tools
+from magpie import media_input, tools
 
 # A talk is mostly slides: a slide change in a speaker-and-slides layout
 # scores well under 0.3, so the threshold is low; a one-second gap keeps a
@@ -20,8 +20,9 @@ from magpie import tools
 # MIN_FRAMES, never more than MAX_FRAMES (two hours' worth). Only a video
 # that changes more than that loses any, and then the 3-second backup
 # pictures go first (on a talk they are mostly the speaker), slide changes
-# last. Claude is offered at most LOOK_FRAMES of them, chosen the same way;
-# the note keeps every one.
+# last. The note keeps every one, and every one is read and its slide written
+# down (understand.read_slides). Only when that written record could not be
+# made does Claude open pictures itself: at most LOOK_FRAMES, chosen the same way.
 SCENE_THRESHOLD = 0.1
 SCENE_GAP_SECONDS = 1
 FLOOR_SECONDS = 3
@@ -55,17 +56,31 @@ class Frame(NamedTuple):
 
 
 def probe(video_path: str, *, ffprobe: str, runner: Callable = tools.quiet_runner) -> ProbeInfo:
-    argv = [ffprobe, "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_format", "-show_streams", str(video_path)]
+    argv = [ffprobe, "-v", "error", *media_input.input_guard_args(), "-of", "json",
+            "-show_format", "-show_streams", str(video_path)]
     try:
         proc = runner(argv, timeout=PROBE_TIMEOUT)
+        if media_input.WHITELIST_REFUSAL in (proc.stderr or "").lower():
+            raise FramesError("unsupported_video_format", "not a plain video file")
         data = json.loads(proc.stdout)
-        if proc.returncode != 0 or not isinstance(data, dict):
+        if not isinstance(data, dict):
+            raise ValueError("unreadable")
+        if (proc.returncode != 0 and not data.get("format")
+                and not media_input.allowed_demuxer_failed(proc.stderr)):
+            # With the format whitelist ffprobe skips a playlist's demuxer and
+            # answers an empty object with no allowed demuxer in stderr: the file
+            # is not a plain video. A mov or matroska demuxer that tried and
+            # failed (damaged file) stays unsupported_content below.
+            raise FramesError("unsupported_video_format", "not a plain video file")
+        if proc.returncode != 0:
             raise ValueError("unreadable")
     except (OSError, tools.TimeoutExpired, ValueError, TypeError):
         raise FramesError("unsupported_content", "ffprobe could not read the file")
     streams = [s for s in (data.get("streams") or []) if isinstance(s, dict)]
     kinds = [s.get("codec_type") for s in streams]
     fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    if not media_input.is_allowed_format(fmt.get("format_name")):
+        raise FramesError("unsupported_video_format", "not a plain video file")
     try:
         duration = float(fmt.get("duration"))
     except (TypeError, ValueError):
@@ -82,7 +97,7 @@ def select_filter() -> str:
 
 def build_ffmpeg_args(ffmpeg: str, video: str, frames_dir: str) -> List[str]:
     # The filter holds commas and quotes: one argv element, never a shell.
-    return [ffmpeg, "-nostdin", "-y", "-protocol_whitelist", "file", "-i", str(video), "-an", "-vf", select_filter(),
+    return [ffmpeg, "-nostdin", "-y", *media_input.input_guard_args(), "-i", str(video), "-an", "-vf", select_filter(),
             "-fps_mode", "vfr", "-q:v", "3", os.path.join(str(frames_dir), "f_%04d.jpg")]
 
 
@@ -151,7 +166,12 @@ def look_frames(frames: Sequence[Frame]) -> List[Frame]:
     return thin_for_cap(frames, LOOK_FRAMES)
 
 
-def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = tools.quiet_runner) -> List[Frame]:
+_FRAME_FILE = re.compile(r"^f_(\d{4,})\.jpg$")
+
+
+def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = tools.quiet_runner,
+               duration: float = 0.0) -> Tuple[List[Frame], int]:
+    """`(kept frames, how many ffmpeg cut before thinning)`."""
     os.makedirs(frames_dir, exist_ok=True)
     try:
         proc = runner(build_ffmpeg_args(ffmpeg, video, frames_dir), timeout=FRAMES_TIMEOUT)
@@ -159,12 +179,13 @@ def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = t
         raise FramesError("frames_failed", "ffmpeg did not run")
     if proc.returncode != 0:
         raise FramesError("frames_failed", "ffmpeg failed")
-    files = sorted(f for f in os.listdir(frames_dir) if re.match(r"^f_\d{4}\.jpg$", f))
+    files = sorted((f for f in os.listdir(frames_dir) if _FRAME_FILE.match(f)),
+                   key=lambda f: int(_FRAME_FILE.match(f).group(1)))
     times = parse_showinfo(proc.stderr)
     if not files or len(files) != len(times):
         raise FramesError("frames_failed", "%d pictures but %d times" % (len(files), len(times)))
     frames = [Frame(n, t) for n, t in zip(files, times)]
-    keep = thin_for_cap(frames, frame_cap(frames[-1].t))
+    keep = thin_for_cap(frames, frame_cap(duration if duration > 0 else frames[-1].t))
     keep_names = {f.name for f in keep}
     for f in frames:
         if f.name not in keep_names:
@@ -172,4 +193,4 @@ def cut_frames(video: str, frames_dir: str, *, ffmpeg: str, runner: Callable = t
                 os.unlink(os.path.join(frames_dir, f.name))
             except OSError:
                 raise FramesError("frames_failed", "could not thin the pictures")
-    return keep
+    return keep, len(frames)

@@ -271,6 +271,7 @@ _WARNING_TEXT = {
     "ytdlp_update_failed": "Couldn't refresh the video downloader this week; used the installed version.",
     "cookies_not_read": "Magpie could not read your YouTube sign-in from %s, so the download ran signed out (ads, no Premium formats).",
     "cookies_stale": "Your YouTube sign-in in %s looks out of date; open YouTube there and sign in again.",
+    "captions_refused": "YouTube refused the captions, so the video was fetched without them and its words were transcribed on this Mac.",
     "browser_setting_invalid": "The browser setting was not one Magpie knows; it used chrome.",
 }
 

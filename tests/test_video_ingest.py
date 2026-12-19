@@ -65,7 +65,9 @@ class Progress:
         self.stages = []
 
     def progress(self, stage, message=""):
-        self.stages.append(stage)
+        # lines of one stage in a row (the per-batch slide lines) are one step
+        if not self.stages or self.stages[-1] != stage:
+            self.stages.append(stage)
 
 
 class Base(unittest.TestCase):
@@ -134,15 +136,38 @@ class HappyPathTests(Base):
         self.assertEqual(prog.stages, ["transcribing", "cutting_frames", "understanding",
                                        "filing", "done"])
 
-    def test_claude_gets_frames_folder_read_only_and_every_frame_name(self):
+    def test_claude_reads_frames_read_only_then_writes_the_note_with_no_tools(self):
         res, tools_, claude, _ = self.run_video()
-        call = claude.calls[0]
+        self.assertEqual([c["kind"] for c in claude.calls], ["slides", "final"])
+        call, final = claude.calls
         self.assertEqual(len(call["add_dirs"]), 1)
         self.assertFalse(call["no_tools"])
         for n in ("f_0001.jpg", "f_0002.jpg", "f_0003.jpg", "f_0004.jpg"):
             self.assertIn(n, call["prompt"])
+            self.assertIn(n, final["prompt"])
         self.assertIn(call["add_dirs"][0], call["prompt"])
         self.assertEqual(call["cwd_entries"], [])  # an empty working folder
+        self.assertEqual((final["add_dirs"], final["no_tools"]), ([], True))
+        self.assertIn("Words on f_0002.jpg", final["prompt"])
+
+    def test_every_frame_reaches_the_transcript_page(self):
+        res, *_ = self.run_video()
+        side = Path(res.note_path).with_name(Path(res.note_path).stem + ".transcript.md").read_text()
+        on_screen = side.split("## On screen")[1]
+        entries = [l for l in on_screen.splitlines() if l.startswith("[")]
+        self.assertEqual(len(entries), 4)
+        self.assertEqual([e.split()[1] for e in entries],
+                         ["f_0001.jpg", "f_0002.jpg", "f_0003.jpg", "f_0004.jpg"])
+        self.assertTrue(entries[1].startswith("[00:12] f_0002.jpg"))
+        self.assertIn("Words on f_0003.jpg", entries[2])
+
+    def test_slides_read_before_reuse_note(self):
+        got = []
+        existing = self.run_video()[0].note_path
+        res, *_ = self.run_video(reuse_note=existing, on_prepared=lambda p, n: got.append(p))
+        self.assertEqual(res.status, "ok")
+        self.assertEqual([e.frame for e in got[0].slides],
+                         ["f_0001.jpg", "f_0002.jpg", "f_0003.jpg", "f_0004.jpg"])
 
     def test_mw_call_is_local_and_never_persists(self):
         _, tools_, _, _ = self.run_video()
@@ -166,6 +191,39 @@ class HappyPathTests(Base):
         ev = [e for e in self.tracked() if e["event"] == "video_ingested"][0]
         self.assertEqual((ev["duration_s"], ev["frames_count"], ev["visual_notes_count"],
                           ev["transcript_source"], ev["truncated"]), (62, 4, 2, "mw", False))
+
+    def test_analytics_slide_props_are_counts_and_flags(self):
+        self.run_video()
+        ev = [e for e in self.tracked() if e["event"] == "video_ingested"][0]
+        self.assertEqual((ev["frames_cut"], ev["frame_cap"], ev["slide_calls"], ev["slides_missing"],
+                          ev["slides_truncated"]), (4, 120, 1, 0, False))
+
+    def test_frames_thinned_warning(self):
+        real = video.frames_mod.cut_frames
+
+        def cut(*a, **k):
+            kept, _ = real(*a, **k)
+            return kept, 300
+        with mock.patch.object(video.frames_mod, "cut_frames", cut):
+            res, *_ = self.run_video()
+        self.assertIn("frames_thinned", res.warnings)
+        self.assertIn("more often than 120 pictures allow", self.note_text(res))
+
+    def test_a_batch_that_cannot_be_read_is_a_warning_not_a_failure(self):
+        claude = FakeClaude(UNDERSTANDING, slide_responses=[ClaudeError("timeout")])
+        res, *_ = self.run_video(claude=claude)
+        self.assertEqual(res.status, "ok")
+        self.assertIn("slides_partly_read", res.warnings)
+        self.assertEqual([c["kind"] for c in claude.calls], ["slides", "final"])
+
+    def test_with_no_slide_record_the_final_pass_opens_the_pictures_itself(self):
+        claude = FakeClaude(UNDERSTANDING, slide_responses=[ClaudeError("timeout")])
+        res, *_ = self.run_video(claude=claude)
+        self.assertEqual(res.status, "ok")
+        final = claude.calls[-1]
+        self.assertEqual((len(final["add_dirs"]), final["no_tools"]), (1, False))
+        self.assertIn("no slide record was made", final["prompt"])
+        self.assertNotIn("not read", final["prompt"])
 
     def test_a_second_ingest_never_overwrites(self):
         a, *_ = self.run_video()
@@ -259,8 +317,11 @@ class TranscriptSourceTests(Base):
         self.assertIn("no_audio", res.warnings)
         self.assertNotIn("mw", tools_.names())
         text = self.note_text(res)
-        self.assertNotIn("transcript:", text)
-        self.assertFalse(list(Path(self.kb, "notes").glob("*.transcript.md")))
+        # no words, but the slides were written down: the page holds only "On screen"
+        sides = list(Path(self.kb, "notes").glob("*.transcript.md"))
+        self.assertEqual(len(sides), 1)
+        self.assertIn("No spoken words were found.", sides[0].read_text())
+        self.assertIn("## On screen", sides[0].read_text())
 
     def test_no_audio_with_captions(self):
         res, *_ = self.run_video(FakeTools(has_audio=False), captions=(FIX / "sample.srt").read_text())
@@ -294,10 +355,11 @@ class LongTalkTests(Base):
         claude = FakeClaude(*([self.POINTS] * 4 + [UNDERSTANDING]))
         res, *_ = self.run_video(FakeTools(srt=self.long_srt(150_000)), claude)
         self.assertEqual(res.status, "ok")
-        chunk_calls = [c for c in claude.calls if c["no_tools"]]
+        chunk_calls = [c for c in claude.calls[:-1] if c["kind"] == "final"]
         self.assertGreaterEqual(len(chunk_calls), 3)
         final = claude.calls[-1]
-        self.assertFalse(final["no_tools"])
+        self.assertTrue(final["no_tools"])  # the final call works from the written slide record
+        self.assertEqual(final["add_dirs"], [])
         self.assertIn("[00:05] a point", final["prompt"])
         self.assertNotIn("word word word word", final["prompt"].split("TEXT_START")[-1][:200])
         self.assertNotIn("transcript_truncated", res.warnings)
@@ -306,7 +368,7 @@ class LongTalkTests(Base):
         claude = FakeClaude(*([self.POINTS] * 8 + [UNDERSTANDING]))
         res, *_ = self.run_video(FakeTools(srt=self.long_srt(400_000)), claude)
         self.assertEqual(res.status, "ok")
-        self.assertEqual(len([c for c in claude.calls if c["no_tools"]]), 8)
+        self.assertEqual(len([c for c in claude.calls[:-1] if c["kind"] == "final"]), 8)
         self.assertIn("transcript_truncated", res.warnings)
         self.assertIn("only the first 8 pieces", self.note_text(res))
 
@@ -329,7 +391,7 @@ class VisualNotesTests(Base):
     def test_empty_notes_retry_once_then_warn(self):
         claude = FakeClaude(self.reply([]), self.reply([]))
         res, *_ = self.run_video(claude=claude)
-        self.assertEqual(len(claude.calls), 2)
+        self.assertEqual([c["kind"] for c in claude.calls], ["slides", "final", "final"])
         self.assertIn("no_visual_notes", res.warnings)
         self.assertEqual(res.status, "ok")
         self.assertNotIn("## What the video shows", self.note_text(res))
@@ -338,7 +400,7 @@ class VisualNotesTests(Base):
         claude = FakeClaude(self.reply([]), UNDERSTANDING)
         res, *_ = self.run_video(claude=claude)
         self.assertNotIn("no_visual_notes", res.warnings)
-        self.assertEqual(len(claude.calls), 2)
+        self.assertEqual([c["kind"] for c in claude.calls], ["slides", "final", "final"])
 
     def test_time_comes_from_code_not_claude(self):
         claude = FakeClaude(self.reply([{"frame": "f_0003.jpg", "observation": "x", "t": "99:99"}]))
@@ -353,6 +415,21 @@ class FailureTests(Base):
         ev = [e for e in self.tracked() if e["event"] == "video_ingest_failed"]
         self.assertEqual((ev[-1]["reason"], ev[-1]["stage"]), (reason, stage))
         self.assertEqual(os.listdir(os.path.join(self.kb, "notes")) if os.path.isdir(self.kb) else [], [])
+
+    def test_playlist_file_is_refused_before_any_decode(self):
+        class T(FakeTools):
+            def __call__(s, argv, timeout=None, **kw):
+                if os.path.basename(argv[0]) == "ffprobe":
+                    s.calls.append(list(argv))
+                    data = json.loads((FIX / "ffprobe.json").read_text())
+                    data["format"]["format_name"] = "concat"
+                    return completed(json.dumps(data))
+                return FakeTools.__call__(s, argv, timeout)
+        claude = FakeClaude(UNDERSTANDING)
+        res, tools_, *_ = self.run_video(T(), claude=claude)
+        self.assert_failed(res, "unsupported_video_format", "transcribing")
+        self.assertEqual(tools_.names(), ["ffprobe"])
+        self.assertEqual(claude.calls, [])
 
     def test_transcribing(self):
         res, *_ = self.run_video(FakeTools(mw_fail=True))
@@ -423,6 +500,7 @@ class CliTests(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual((lines[-1]["status"], lines[-1]["kind"]), ("ok", "video"))
         stages = [l["stage"] for l in lines if l["event"] == "progress"]
+        stages = [x for i, x in enumerate(stages) if i == 0 or x != stages[i - 1]]
         self.assertEqual(stages, ["queued", "transcribing", "cutting_frames", "understanding",
                                  "filing", "done"])
         self.assertTrue(Path(lines[-1]["note_path"]).is_file())
