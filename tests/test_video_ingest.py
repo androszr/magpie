@@ -190,6 +190,40 @@ class ConcurrentWriteTests(Base):
         self.assertEqual([p.name for p in other.iterdir()], ["theirs.jpg"])
         self.assertFalse((notes / (stem + ".transcript.md")).exists())
 
+    def test_note_taken_mid_write_moves_the_whole_set(self):
+        # Another run files stem.md after the free-name check: the note must not
+        # drift to stem-2.md while its transcript and pictures stay on stem.
+        notes = Path(self.kb, "notes")
+        notes.mkdir(parents=True)
+        stem = "2026-12-19-t"
+        (notes / (stem + ".md")).write_text("theirs")
+        thumb = Path(self.dir, "f_0001.jpg")
+        thumb.write_bytes(JPEG)
+        note = kb.Note("T", "s", "video", date(2026, 12, 19), [], "a", "b", ["c"],
+                       video=kb.VideoBlock("01:00", [("00:01", "f_0001.jpg", "x")],
+                                           {"f_0001.jpg": str(thumb)}, "[00:01] hi"))
+        real_exists = Path.exists
+        first = {"done": False}
+
+        def exists(p):
+            if p.name == stem + ".md" and not first["done"]:
+                first["done"] = True
+                return False
+            return real_exists(p)
+
+        with mock.patch.object(Path, "exists", exists):
+            path = kb.write_note(self.kb, note)
+        self.assertEqual(path.name, stem + "-2.md")
+        self.assertEqual((notes / (stem + ".md")).read_text(), "theirs")
+        self.assertFalse((notes / (stem + ".transcript.md")).exists())
+        self.assertFalse((notes / (stem + "-frames")).exists())
+        self.assertTrue((notes / (stem + "-2.transcript.md")).is_file())
+        self.assertTrue((notes / (stem + "-2-frames") / "f_0001.jpg").is_file())
+        text = path.read_text()
+        self.assertIn(stem + "-2.transcript.md", text)
+        self.assertIn(stem + "-2-frames/f_0001.jpg", text)
+        self.assertEqual([p.name for p in notes.iterdir() if p.name.startswith(".magpie-note-")], [])
+
 
 class RefusalTests(Base):
     def test_cloud_model_stops_before_any_tool(self):

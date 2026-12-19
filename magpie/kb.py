@@ -159,7 +159,9 @@ def _write_video_note(kb_dir, note: Note, base: str) -> Path:
                 made_frames = True
                 for name, src in v.thumbs.items():
                     shutil.copyfile(src, str(frames / name))
-            return _write_exclusive(notes, stem, 1, text)
+            # The note takes exactly this stem, or the stem is given up: the
+            # transcript and pictures above are named for it.
+            return _place_note(notes, target, text)
         except FileExistsError:
             pass
         except BaseException:
@@ -167,6 +169,33 @@ def _write_video_note(kb_dir, note: Note, base: str) -> Path:
             raise
         _undo_video(made, frames if made_frames else None)
     raise FileExistsError("no free note name for %s" % base)
+
+
+def _place_note(notes: Path, target: Path, text: str) -> Path:
+    """Put the whole note at exactly target, never replacing a name that is taken.
+
+    A private temp file linked into place, so a parallel rebuild never reads a
+    half-written note; an exclusive create where the folder refuses hard links.
+    Raises FileExistsError when target is taken.
+    """
+    fd, tmp = tempfile.mkstemp(dir=str(notes), prefix=".magpie-note-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        try:
+            os.link(tmp, str(target))
+        except FileExistsError:
+            raise
+        except OSError:
+            with open(str(target), "x", encoding="utf-8") as fh:
+                fh.write(text)
+        return target
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def _undo_video(files, frames: Optional[Path]) -> None:
