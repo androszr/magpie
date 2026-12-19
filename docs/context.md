@@ -130,7 +130,7 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   transcript, and `extra_front_matter` (`youtube_id, channel, duration, duration_seconds,
   upload_date, video_read`). A refused download that left info or captions files a
   captions-only note with a banner and `video_read: false`; no captions and no description
-  is `nothing_to_read`. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
+  is `nothing_to_read`. The item's own details (title, author or channel, date, site, duration) reach Claude between `<<<ITEM_DETAILS_START>>>`/`<<<ITEM_DETAILS_END>>>` through `understand.details_block`, explained as untrusted, in all three prompt builders; chapters and tags never enter a note prompt. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
   repeat is reported, never re-filed (no `--refresh`). Tests fake the seams through
   `youtube_ingest.SEAMS`.
 - Baseline role (plan `goals/2026-12-19-magpie-foundation/plans/08-baseline.md`,
