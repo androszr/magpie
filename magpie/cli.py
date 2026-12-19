@@ -1,4 +1,4 @@
-"""The one command: ingest | doctor | settings | reindex | search | open | terminal."""
+"""The one command: ingest | doctor | settings | reindex | search | open | terminal | enqueue."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,7 @@ import threading
 import time
 
 from magpie import doctor as doctor_mod
+from magpie import inbox as inbox_mod
 from magpie import ingest as ingest_mod
 from magpie import settings as settings_mod
 from magpie import kb_db
@@ -37,7 +38,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,related,list,facets,ask,digest,open,terminal}")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,reindex,search,related,list,facets,ask,digest,open,terminal,enqueue}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -120,7 +121,13 @@ def build_parser(stdout, stderr):
     ter = sub.add_parser("terminal", help="open Terminal on a Claude session that can read the knowledge base")
     ter.add_argument("--kb", default=None, help="knowledge-base folder")
 
-    for sp in [ing, doc, st, get, setp, rei, sea, rel, lst, fac, opn, ter]:
+    enq = sub.add_parser("enqueue", help="hand a link to the Magpie app's queue (the inbox)")
+    enq.add_argument("link")
+    enq.add_argument("--source", default=inbox_mod.DEFAULT_SOURCE,
+                     help="who sends it: lowercase letters, digits and '-', at most 32")
+    enq.add_argument("--json", action="store_true", help="one JSON object on stdout")
+
+    for sp in [ing, doc, st, get, setp, rei, sea, rel, lst, fac, opn, ter, enq]:
         sp._stderr = stderr
     return p
 
@@ -507,6 +514,30 @@ def _cmd_terminal(args, stdout, stderr) -> int:
     return 0
 
 
+def _cmd_enqueue(args, stdout, stderr) -> int:
+    if not inbox_mod.valid_source(args.source):
+        stderr.write("usage: magpie enqueue [--json] [--source NAME] [--] LINK\n"
+                     "error: --source must be 1 to 32 lowercase letters, digits or '-'\n")
+        return 2
+    stem, error = None, None
+    try:
+        stem = inbox_mod.write_link(args.link, args.source)
+    except inbox_mod.InboxError as e:
+        error = e.reason
+    track("inbox_link_enqueued", {"outcome": "ok" if error is None else error,
+                                  "source": args.source, "json": bool(args.json)})
+    if args.json:
+        stdout.write(json.dumps({"event": "enqueued", "status": "ok" if error is None else "failed",
+                                 "id": stem, "error": error}) + "\n")
+    elif error is None:
+        stdout.write("Queued for Magpie: %s\n" % stem)
+    elif error == "bad_url":
+        stderr.write("error: not an http(s) link Magpie can read (bad_url)\n")
+    else:
+        stderr.write("error: the link could not be written to Magpie's inbox (%s)\n" % error)
+    return 0 if error is None else 1
+
+
 def _cmd_settings(args, stdout, stderr) -> int:
     settings, warnings = settings_mod.load()
     for w in warnings:
@@ -578,6 +609,8 @@ def main(argv=None, stdout=None, stderr=None) -> int:
             return _cmd_open(args, stdout, stderr)
         if args.command == "terminal":
             return _cmd_terminal(args, stdout, stderr)
+        if args.command == "enqueue":
+            return _cmd_enqueue(args, stdout, stderr)
         return _cmd_settings(args, stdout, stderr)
     except Exception:
         import traceback

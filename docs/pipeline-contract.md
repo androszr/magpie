@@ -13,6 +13,7 @@ bin/magpie doctor [--json]
 bin/magpie settings
 bin/magpie settings get KEY
 bin/magpie settings set KEY VALUE
+bin/magpie enqueue [--json] [--source NAME] [--] LINK
 ```
 
 `SOURCE` is an article URL, a YouTube URL (`youtube.com`, `www.`, `m.`,
@@ -458,6 +459,37 @@ Error reasons: `nothing_retrieved` (no Claude call), `claude_failed`, `invalid_o
 `--save` writes `<kb>/answers/<YYYY-MM-DD>-<slug>.md` (exclusive create, `-2`... on a clash) with front
 matter `title`, `kind: "answer"`, `asked`, `mode` and relative links (`../notes/<file>`). Pages under
 `answers/` are never indexed, searched or used as sources.
+
+## Inbox (links from outside)
+
+`magpie enqueue [--json] [--source NAME] [--] LINK` hands one link to the menu-bar app's
+queue, exactly as if it had been pasted into the popover. It never ingests anything itself.
+Callers put `--` before the link so a link starting with `-` is never read as an option.
+
+- **The link** is trimmed, then must be an `http`/`https` URL with a host, a valid port and no
+  user-info (the page fetch's own structural rule, `fetch.check_url` without the address lookup),
+  at most 2,048 characters, with no whitespace or control character inside it. Anything else is
+  `bad_url` and writes nothing.
+- **`--source`** names the sender: 1 to 32 of `a-z`, `0-9`, `-`; default `dark-army`. Any other
+  value is a usage error (exit 2).
+- **The folder** is `$MAGPIE_INBOX`, else `inbox` beside the settings file
+  (`~/Library/Application Support/Magpie/inbox`, following `$MAGPIE_SETTINGS`), created `0700`.
+- **The file** is `<UTC YYYYMMDDTHHMMSSffffffZ>-<8 hex>.json`, mode `0600`, written as
+  `.tmp-<name>` and renamed into place, holding one object:
+  `{"schema": 1, "input": LINK, "source": NAME, "created_at": "YYYY-MM-DDTHH:MM:SSZ"}`.
+- **Output.** `--json` prints one line `{"event": "enqueued", "status": "ok"|"failed",
+  "id": <file name without .json, or null>, "error": <reason or null>}`; human mode prints one
+  line (the id on stdout, or the reason on stderr). Exit 0 ok, 1 failed, 2 usage. Reasons:
+  `bad_url`, `write_failed` (the folder or file could not be written).
+
+The app (`InboxIntake` + `InboxWatcher`) looks at the folder once at launch and then every 2 s.
+It reads `*.json` except names starting `.tmp-`, never follows a symbolic link or enters a folder,
+discards a file over 16 KB or one without a non-empty string `input`, ignores unknown keys and
+`schema`, and takes at most 50 links per look, oldest `created_at` first (then by name). Each link
+goes through `JobsStore.enqueueExternal`: the popover's own check (`InputClassifier`, links only —
+a file path from outside is refused), the same duplicate rule, analytics and notifications, without
+touching the popover's draft. The file is deleted after it is handed over, and an unreadable one is
+deleted too. A link written while the app is closed waits in the folder until it opens.
 
 ## Claude invocation
 
