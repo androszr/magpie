@@ -151,6 +151,17 @@ class IndexTests(IndexCase):
         self.assertEqual((rep.backend, titles(rep)), ("scan", ["A"]))
         self.assertIsNone(rep.hits[0].score)
 
+    def test_scan_ignores_the_related_block(self):
+        # A's related block names B's title; the plain scan must not count it as A's text.
+        from magpie import kb_index
+        self.note("Alpha piece", summary="first", vendors=("Acme",))
+        self.note("Zebrafish report", summary="second", vendors=("Acme",))
+        kb_index.rebuild(self.kb)
+        with mock.patch.dict(os.environ, {"MAGPIE_FORCE_SCAN": "1"}):
+            kb_index.rebuild(self.kb)  # forced scan: the blocks already written stay
+            rep = self.find("zebrafish")
+        self.assertEqual((rep.backend, titles(rep)), ("scan", ["Zebrafish report"]))
+
     def test_missing_fts5_falls_back(self):
         self.note("A", summary="plain")
         with mock.patch.object(kb_db, "has_fts5", return_value=False):

@@ -140,6 +140,15 @@ class LibraryCliTests(IndexCase):
         self.assertIn("My own line above.", text)
         self.assertIn("My own line below.", text)
 
+    def test_entity_page_of_a_vanished_fact_lists_nobody(self):
+        run("reindex", "--kb", self.kb)
+        os.unlink(self.a)
+        os.unlink(self.b)
+        run("reindex", "--kb", self.kb)
+        text = Path(self.kb, "entities", "vendor-acme.md").read_text(encoding="utf-8")
+        self.assertIn("0 notes", text)
+        self.assertNotIn("../notes/", text)
+
     def test_second_reindex_changes_nothing(self):
         run("reindex", "--kb", self.kb)
         before = snapshot(self.kb)

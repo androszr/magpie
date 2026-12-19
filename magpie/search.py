@@ -9,7 +9,8 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from magpie import entities, kb_db, kb_index
 
 LINE_MAX = 160
-_BLOCK = re.compile(r"<!-- magpie:topics:start.*?<!-- magpie:topics:end[^\n]*", re.S)
+# every generated block (topics, related): other notes' titles are not this note's text
+_BLOCK = re.compile(r"<!-- magpie:([a-z]+):start.*?<!-- magpie:\1:end[^\n]*", re.S)
 
 
 class Hit(NamedTuple):
@@ -20,7 +21,7 @@ class Hit(NamedTuple):
 
 
 def _searchable(path: Path):
-    """(title, body text) with front matter and the topics block left out."""
+    """(title, body text) with front matter and the generated blocks left out."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:

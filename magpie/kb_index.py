@@ -516,6 +516,20 @@ def _refresh_index(kb: Path, notes: List[NoteMeta], full: bool, changed: List[st
                     _put_block(kb / "entities" / file, render_entity(label, members), "generated",
                                name, "entities/" + file, changed, warnings)
                     existing.add(file)
+        # a page whose fact no note carries any more keeps the person's text but lists nobody,
+        # so it never links to a note that is gone
+        produced = {f for kind_files in files.values() for f in kind_files.values()}
+        for file in sorted(existing - produced):
+            label = next((lb for kind, lb, _ in ENTITY_KINDS if file.startswith(kind + "-")), None)
+            page = edir / file
+            try:
+                owned = label and page.is_file() and "<!-- magpie:generated:start" in page.read_text(
+                    encoding="utf-8", errors="replace")
+            except OSError:
+                owned = False
+            if owned:
+                _put_block(page, render_entity(label, []), "generated", label,
+                           "entities/" + file, changed, warnings)
         _put_block(kb / "entities.md", render_entities(groups, files, existing), "generated",
                    "Vendors, models and tools", "entities.md", changed, warnings)
         touched = False
