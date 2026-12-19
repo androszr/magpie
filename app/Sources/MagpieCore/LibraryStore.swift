@@ -69,6 +69,9 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var askState: AskState = .idle
 
     public private(set) var kbDir: String
+    /// The knowledge base every command names with `--base`; nil until the window is configured
+    /// (then the pipeline's current knowledge base is used).
+    @Published public private(set) var baseId: String?
 
     private let runner: LibraryCommandRunning
     private let opener: NoteOpening
@@ -138,9 +141,30 @@ public final class LibraryStore: ObservableObject {
 
     // MARK: window life
 
-    /// The window appeared (or the knowledge base setting changed).
-    public func configure(kbDir: String) {
-        self.kbDir = kbDir
+    /// The window appeared, or the knowledge base it shows changed: browse and ask in `base`.
+    /// Moving to another knowledge base forgets what belonged to the last one: the open note,
+    /// its history, the filters and the answer. True when it changed.
+    @discardableResult
+    public func configure(base: KnowledgeBase) -> Bool {
+        let changed = baseId != nil && baseId != base.id
+        kbDir = base.path
+        baseId = base.id
+        guard changed else { return false }
+        listingTask?.cancel(); selectionTask?.cancel(); facetsTask?.cancel()
+        listingGeneration += 1; selectionGeneration += 1
+        if isAsking { stopAsking() }
+        askState = .idle
+        history = []; canGoBack = false
+        selectedPath = nil
+        documentBlocks = []; documentMessage = nil; documentTitle = ""; sourceLink = nil
+        related = []; relatedMessage = nil
+        rows = []; total = 0; loadingMore = false
+        facets = FacetsResponse()
+        if !filters.isEmpty {
+            filters = LibraryFilters()
+            if let data = try? JSONEncoder().encode(filters) { defaults?.set(data, forKey: Self.filtersKey) }
+        }
+        return true
     }
 
     public func windowOpened() {
@@ -243,8 +267,8 @@ public final class LibraryStore: ObservableObject {
         let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let searching = !words.isEmpty
         let arguments = searching
-            ? LibraryArguments.search(words: words, filters: filters)
-            : LibraryArguments.list(filters: filters)
+            ? LibraryArguments.search(words: words, filters: filters, base: baseId)
+            : LibraryArguments.list(filters: filters, base: baseId)
         do {
             let out = try await runner.run(arguments)
             guard generation == listingGeneration else { return }
@@ -276,7 +300,7 @@ public final class LibraryStore: ObservableObject {
     public func loadMore() {
         guard canLoadMore, !loadingMore else { return }
         let generation = listingGeneration
-        let arguments = LibraryArguments.list(filters: filters, offset: rows.count)
+        let arguments = LibraryArguments.list(filters: filters, offset: rows.count, base: baseId)
         loadingMore = true
         listingTask = Task { [weak self] in
             guard let self else { return }
@@ -312,7 +336,7 @@ public final class LibraryStore: ObservableObject {
         facetsTask?.cancel()
         facetsTask = Task { [weak self] in
             guard let self else { return }
-            if let out = try? await self.runner.run(LibraryArguments.facets), out.exitCode <= 1,
+            if let out = try? await self.runner.run(LibraryArguments.facets(base: self.baseId)), out.exitCode <= 1,
                let reply = LibraryJSON.decode(FacetsResponse.self, from: out.stdout) {
                 self.facets = reply
                 self.backend = reply.backend
@@ -381,7 +405,7 @@ public final class LibraryStore: ObservableObject {
         selectionTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let out = try await self.runner.run(LibraryArguments.related(path: path))
+                let out = try await self.runner.run(LibraryArguments.related(path: path, base: self.baseId))
                 guard generation == self.selectionGeneration else { return }
                 let reply = out.exitCode <= 1 ? LibraryJSON.decode(RelatedResponse.self, from: out.stdout) : nil
                 if let reply, reply.error == nil, !reply.results.isEmpty {
@@ -458,7 +482,7 @@ public final class LibraryStore: ObservableObject {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isAsking else { return }
         guard text.count <= 2000 else { askState = .failed(LibraryText.tooLong); return }
-        run(arguments: LibraryArguments.ask(question: text, save: saveAnswer), mode: "ask")
+        run(arguments: LibraryArguments.ask(question: text, save: saveAnswer, base: baseId), mode: "ask")
     }
 
     public func digest(_ mode: DigestMode) {
@@ -467,7 +491,7 @@ public final class LibraryStore: ObservableObject {
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-01"
-        run(arguments: LibraryArguments.digest(mode, since: f.string(from: now()), save: saveAnswer), mode: "digest")
+        run(arguments: LibraryArguments.digest(mode, since: f.string(from: now()), save: saveAnswer, base: baseId), mode: "digest")
     }
 
     public func stopAsking() {

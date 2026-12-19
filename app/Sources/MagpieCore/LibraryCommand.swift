@@ -34,27 +34,35 @@ extension LibraryCommandRunning {
 }
 
 /// Builds the argument lists for the commands the window runs. Never a shell string.
+/// Every builder takes the knowledge base's id and puts `--base=<id>` right after the command
+/// word, before any `--`; nil leaves it out (the pipeline's current knowledge base).
 public enum LibraryArguments {
-    public static func search(words: [String], filters: LibraryFilters, limit: Int = 50) -> [String] {
-        ["search"] + filters.arguments() + ["--limit", String(limit), "--json", "--"] + words
+    private static func head(_ word: String, _ base: String?) -> [String] {
+        [word] + (base.map { ["--base=\($0)"] } ?? [])
     }
 
-    public static func list(filters: LibraryFilters, limit: Int = 200, offset: Int = 0) -> [String] {
-        var a = ["list"] + filters.arguments() + ["--limit", String(limit)]
+    public static func search(words: [String], filters: LibraryFilters, limit: Int = 50, base: String? = nil) -> [String] {
+        head("search", base) + filters.arguments() + ["--limit", String(limit), "--json", "--"] + words
+    }
+
+    public static func list(filters: LibraryFilters, limit: Int = 200, offset: Int = 0, base: String? = nil) -> [String] {
+        var a = head("list", base) + filters.arguments() + ["--limit", String(limit)]
         if offset > 0 { a += ["--offset", String(offset)] }
         return a + ["--json"]
     }
 
     public static let facets = ["facets", "--json"]
 
-    public static func related(path: String) -> [String] { ["related", path, "--json"] }
+    public static func facets(base: String?) -> [String] { head("facets", base) + ["--json"] }
 
-    public static func ask(question: String, save: Bool) -> [String] {
-        ["ask"] + (save ? ["--save"] : []) + ["--json", "--", question]
+    public static func related(path: String, base: String? = nil) -> [String] { head("related", base) + [path, "--json"] }
+
+    public static func ask(question: String, save: Bool, base: String? = nil) -> [String] {
+        head("ask", base) + (save ? ["--save"] : []) + ["--json", "--", question]
     }
 
-    public static func digest(_ mode: DigestMode, since: String, save: Bool) -> [String] {
-        var a = ["digest"]
+    public static func digest(_ mode: DigestMode, since: String, save: Bool, base: String? = nil) -> [String] {
+        var a = head("digest", base)
         switch mode {
         case .topic(let slug): a += ["--topic", slug]
         case .thisMonth: a += ["--since", since]

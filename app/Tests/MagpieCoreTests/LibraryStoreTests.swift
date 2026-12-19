@@ -506,4 +506,39 @@ final class LibraryStoreTests: XCTestCase {
             }
         }
     }
+
+    // MARK: knowledge bases
+
+    func testConfigureWithANewBaseClearsTheOldOneAndNamesItOnEveryCommand() async {
+        routeDefault()
+        let store = makeStore()
+        let ai = KnowledgeBase(id: "ai-corporate", name: "AI Corporate", path: "/kb", builtin: true)
+        let cooking = KnowledgeBase(id: "cooking", name: "Cooking", path: "/cooking")
+        XCTAssertFalse(store.configure(base: ai))
+        store.windowOpened()
+        await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last?.prefix(2), ["list", "--base=ai-corporate"])
+        store.setFilter("kind", "video")
+        await store.waitForListing()
+        store.select(store.rows[0])
+        await store.waitForSelection()
+        XCTAssertNotNil(store.selectedPath)
+        XCTAssertTrue(store.configure(base: cooking))
+        XCTAssertNil(store.selectedPath)
+        XCTAssertTrue(store.filters.isEmpty)
+        XCTAssertFalse(store.canGoBack)
+        XCTAssertEqual(store.askState, .idle)
+        XCTAssertEqual(store.kbDir, "/cooking")
+        XCTAssertEqual(store.baseId, "cooking")
+        store.reload()
+        await store.waitForListing()
+        await store.waitForFacets()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--base=cooking", "--limit", "200", "--json"])
+        XCTAssertEqual(runner.calls(starting: "facets").last, ["facets", "--base=cooking", "--json"])
+        store.question = "what is new"
+        store.ask()
+        await store.waitForAsk()
+        XCTAssertEqual(runner.calls(starting: "ask").last, ["ask", "--base=cooking", "--json", "--", "what is new"])
+        XCTAssertFalse(store.configure(base: cooking), "the same base again changes nothing")
+    }
 }

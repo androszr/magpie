@@ -90,6 +90,18 @@ final class JobQueueTests: XCTestCase {
         XCTAssertEqual(q.jobs.count, 1)
     }
 
+    func testSameLinkIntoAnotherKnowledgeBaseIsNotADuplicate() {
+        var q = JobQueue(maxParallel: 2)
+        let first = q.enqueue(input: "https://example.com/1", kind: .link, kbId: "ai-corporate", now: t0)
+        let same = q.enqueue(input: "https://example.com/1", kind: .link, kbId: "ai-corporate", now: t0)
+        XCTAssertTrue(same.duplicate)
+        XCTAssertEqual(same.duplicateOf, first.job?.id)
+        let other = q.enqueue(input: "https://example.com/1", kind: .link, kbId: "cooking", now: t0)
+        XCTAssertFalse(other.duplicate)
+        XCTAssertEqual(other.job?.kbId, "cooking")
+        XCTAssertEqual(q.jobs.count, 2)
+    }
+
     func testLoweringMaxParallelNeverTerminatesRaisingStartsQueued() {
         var q = JobQueue(maxParallel: 3)
         let ids = (1...5).map { add(&q, $0).0! }
