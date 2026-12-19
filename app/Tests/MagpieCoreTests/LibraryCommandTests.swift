@@ -111,4 +111,12 @@ final class LibraryCommandTests: XCTestCase {
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: out.stdout) as? [String: Any])
         XCTAssertEqual((reply["args"] as? [String])?.suffix(2), ["--", "-foo"])
     }
+
+    func testArchiveArgumentsAndTimeout() {
+        XCTAssertEqual(LibraryArguments.archive(path: "/k/notes/a.md", keep: "/k/notes/b.md"),
+                       ["archive", "--keep", "/k/notes/b.md", "--json", "--", "/k/notes/a.md"])
+        XCTAssertEqual(LibraryArguments.timeout(for: ["archive", "x"]), 120)
+        XCTAssertEqual(LibraryArguments.timeout(for: ["related", "x"]), 15)
+        XCTAssertEqual(LibraryArguments.timeout(for: ["ask", "x"]), 330)
+    }
 }

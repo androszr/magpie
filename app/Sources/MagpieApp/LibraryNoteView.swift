@@ -4,6 +4,7 @@ import SwiftUI
 
 struct LibraryNoteView: View {
     @ObservedObject var library: LibraryStore
+    @State private var pendingArchive: RelatedRow?
 
     var body: some View {
         Group {
@@ -32,6 +33,17 @@ struct LibraryNoteView: View {
                     return .discarded
                 })
             }
+        }
+        .onChange(of: library.selectedPath) { _, _ in pendingArchive = nil }
+        .confirmationDialog(
+            LibraryText.archiveConfirmTitle(pendingArchive?.displayTitle ?? ""),
+            isPresented: Binding(get: { pendingArchive != nil }, set: { if !$0 { pendingArchive = nil } }),
+            presenting: pendingArchive
+        ) { row in
+            Button(LibraryText.archiveConfirmAction) { library.archiveDuplicate(row) }
+            Button("Cancel", role: .cancel) { library.archiveDeclined() }
+        } message: { _ in
+            Text(LibraryText.archiveConfirmMessage)
         }
         .navigationTitle(library.documentTitle.isEmpty ? "Note" : library.documentTitle)
         .toolbar {
@@ -116,28 +128,48 @@ struct LibraryNoteView: View {
     @ViewBuilder private var relatedSection: some View {
         Divider().padding(.vertical, 6)
         Text("Related notes").font(.title3.bold())
+        archiveStatus
         if let message = library.relatedMessage {
             Text(message).foregroundStyle(.secondary)
         } else if library.related.isEmpty {
             ProgressView().controlSize(.small)
         } else {
             ForEach(library.related) { row in
-                Button { library.openRelated(row) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(row.displayTitle).font(.headline)
-                            if row.duplicate {
-                                Text("Possible duplicate").font(.caption).padding(.horizontal, 6).padding(.vertical, 1)
-                                    .background(Color.orange.opacity(0.25), in: Capsule())
+                HStack(alignment: .top) {
+                    Button { library.openRelated(row) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(row.displayTitle).font(.headline)
+                                if row.duplicate {
+                                    Text("Possible duplicate").font(.caption).padding(.horizontal, 6).padding(.vertical, 1)
+                                        .background(Color.orange.opacity(0.25), in: Capsule())
+                                }
                             }
+                            if !row.shared.isEmpty { Text(row.shared.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
                         }
-                        if !row.shared.isEmpty { Text(row.shared.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    if row.duplicate {
+                        Button(LibraryText.archiveButton) { pendingArchive = row }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            .disabled(library.isArchiving)
+                    }
                 }
-                .buttonStyle(.plain)
             }
+        }
+    }
+
+    @ViewBuilder private var archiveStatus: some View {
+        switch library.archiveState {
+        case .idle:
+            EmptyView()
+        case .archiving:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("archiving…").foregroundStyle(.secondary) }
+        case .archived(let sentence), .failed(let sentence):
+            Text(sentence).foregroundStyle(.secondary)
         }
     }
 }
