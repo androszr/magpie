@@ -1,0 +1,3 @@
+{"event":"progress","stage":"queued","message":"Queued"}
+{"event":"progress","stage":"fetching","message":"Fetching the page"}
+{"event":"progress","stage":"extracting","message":"Extracting the text"}

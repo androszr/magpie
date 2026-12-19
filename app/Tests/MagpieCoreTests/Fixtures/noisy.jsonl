@@ -1,0 +1,7 @@
+{"event":"progress","stage":"queued","message":"Queued"}
+
+
+WARNING: not json at all
+{"event":"telemetry","value":3}
+{"event":"progress","stage":"brand_new_stage","message":"Something new","extra":{"a":1}}
+{"event":"result","status":"ok","note_path":"/tmp/kb/notes/noisy.md","title":"Noisy","kind":"article","warnings":[],"error":null,"future_key":true}

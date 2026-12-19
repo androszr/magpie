@@ -30,3 +30,16 @@ def default_runner(argv, *, input=None, timeout=None, env=None, cwd=None):
 
 def which(name: str) -> Optional[str]:
     return shutil.which(name)
+
+
+def quiet_runner(argv, *, input=None, timeout=None, env=None):
+    """Like default_runner, but the child never reads the terminal's stdin."""
+    return subprocess.run(
+        list(argv),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        check=False,
+    )

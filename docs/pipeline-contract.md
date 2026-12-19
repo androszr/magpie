@@ -119,6 +119,25 @@ menu-bar child has no deno or node on PATH, so without
 `--extractor-args youtubepot-bgutilscript:server_home=…` and `--js-runtimes`
 the fetch runs with no PO token and says nothing.
 
+## YouTube download result
+
+`magpie.youtube.download(url, out_dir)` returns a `DownloadResult` (never raises
+for a refused download; `ValueError` only for a link that is not one YouTube
+video). Fields: `status` (`video` | `captions_only` | `failed`), `video_id`,
+`url` (canonical), `video_path`, `info_path`, `captions_path` (paths or `null`),
+`info` (allow-listed details: id, title, channel, description, chapters,
+duration, height and similar; never formats, headers or cookies), `reason`,
+`warnings`, `cookies_read`, `premium_format`, `detail` (scrubbed stderr tail), `hint` (a fixed, secret-free line the person can act on, chosen by the browser used (Chrome Keychain prompt, Firefox profile, Safari Full Disk Access); set for `cookies_unreadable`, else empty).
+`reason` is one of `bot_check`, `sign_in_required`, `po_token`, `rate_limited`,
+`cookies_unreadable`, `network`, `unavailable`, `busy`, `tool_missing`,
+`not_a_video`, `unknown`; on `captions_only` it is the refusal that forced the
+fallback and the warning `video_not_downloaded` is present. Other warnings:
+`ytdlp_update_failed`, `browser_setting_invalid`, `ffmpeg_missing`,
+`cookies_stale`, `cookies_not_read`, `ytdlp_nonzero_exit`, `no_video_file`.
+Step 07 maps `failed` reasons into the ingest `error` field. The hidden command
+`magpie fetch-video <url> --out DIR [--json]` (absent from `--help`) prints it;
+exit 0 for `video` and `captions_only`, 1 for `failed`, 2 for a bad link.
+
 ## Human mode
 
 Without `--json`: progress as `[stage] message` on stderr; on success the note

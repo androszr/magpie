@@ -1,0 +1,4 @@
+{"schema":1,"future":"x","jobs":[
+{"id":"6F9A0C3E-0000-4000-8000-000000000001","input":"https://example.com/a","inputKind":"link","createdAt":"2026-12-01T10:00:00Z","state":{"type":"quantum","extra":1},"extraKey":true},
+{"input":"https://example.com/b","state":{"type":"succeeded","notePath":"/tmp/n.md","kind":"article","warnings":[]}}
+]}

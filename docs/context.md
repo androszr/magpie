@@ -145,6 +145,8 @@ This file is project-owned.
 | Framework | stdlib-only Python 3.9 pipeline (`magpie/`, run as `bin/magpie`) on macOS; a SwiftUI menu-bar app under `app/` arrives in step 09 |
 | Package manager | none: system Python 3.9, stdlib only; free local tools via Homebrew (`scripts/bootstrap.sh`, step 02) |
 | `pipeline_test_gate` | `python3 -m unittest discover -s tests -t .` |
+| `app_build_gate` | `swift build --package-path app` |
+| `app_test_gate` | `swift test --package-path app` |
 | `analytics_gate` | `python3 .claude/skills/analytics/analytics_check.py` |
 | Plans | `goals/<goal>/plans/NN-<slug>.md` for goal steps, else `plans/<YYYY-MM-DD>-<slug>.md` |
 | Scout reports | `scout/<YYYY-MM-DD>-<slug>/report.md` |
@@ -202,9 +204,37 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   fallback), then `magpie.understand` (mission + `prompts/understand.md`, Claude
   with no tools and an empty cwd, JSON validated and repaired in code, one
   retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
+- `magpie.youtube` (2026-12-19, plan
+  `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
+  one video through yt-dlp with `--cookies-from-browser <settings.browser>`
+  (never a cookie file). Seams: `runner` (default `tools.quiet_runner`),
+  `locate`, `updater`, and injectable clocks; tests use
+  `tests/fakes/fake_ytdlp.py`. Concurrency is `fcntl.flock` slot files plus a
+  start-gap file in `<settings folder>/locks`. yt-dlp writes into a fresh 0700
+  `.work-<id>-<random>` folder per run (Magpie's own stale ones, older than a slot wait plus two runs, are swept); its raw info JSON is never kept, only an allow-listed
+  `<id>.info.json`. On a refusal it falls back to captions + description. The
+  hidden `magpie fetch-video` command exercises it.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
-- `app/` (step 09) runs `bin/magpie ingest ... --json` and parses stdout.
+- Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain
+  `MagpieApp` (SwiftUI `MenuBarExtra`, `.window` style) → `PopoverView` →
+  `JobsStore` → `ProcessPipelineRunner` → `bin/magpie ingest <input> --json`.
+  The seam is the `MagpieCore` library (no AppKit): `JSONLinesParser` and
+  `PipelineEvent` read the stream, `Job` is the pure reducer (the result line is
+  authoritative; no result becomes `noResult`, `badUsage` or `crashed`),
+  `InputClassifier` decides what the clipboard may prefill, `PipelineLocator`
+  finds the command (`MAGPIE_BIN`, `pipelineCommand` default, the bundle's
+  `MagpiePipelinePath`, then the repo's `bin/magpie`) and extends `PATH` with the
+  Homebrew and `~/.local/bin` folders. Jobs run serially. History: the last 10
+  jobs in `~/Library/Application Support/Magpie/app-history.json`
+  (`MAGPIE_APP_HISTORY`), shape `{"schema":1,"jobs":[...]}`, decoded tolerantly;
+  a job loaded mid-run becomes `interrupted`. Analytics: `Analytics.track` writes
+  `analytics/app-events.jsonl` locally, never the network. Decision 2026-12-19
+  (`menubar-shell`): the app is **not sandboxed** and has no entitlements file,
+  because it must run `python3`, `claude`, `yt-dlp` and `ffmpeg`, read the
+  browser's cookies through yt-dlp and write `~/Magpie/Knowledge`; it is
+  ad-hoc signed and never distributed. `scripts/build-app.sh` builds
+  `build/Magpie.app` (`LSUIElement`, no Dock icon).
 
 The contract is `docs/pipeline-contract.md`.
 
@@ -273,7 +303,8 @@ the domain reviewers and the audit skill exist:
 - Real tool versions (yt-dlp against YouTube) and YouTube refusing a download.
 - MacWhisper's model list changing.
 - The real knowledge-base folder written by an older build.
-- The menu-bar icon on a real screen.
+- The menu-bar icon on a real screen, and the bare `PATH` a Finder-launched app
+  gets (`swift test` and `swift run` inherit the terminal's).
 
 ## Interview branches
 
