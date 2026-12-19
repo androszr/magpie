@@ -67,6 +67,16 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   the provider in script mode under Deno, cloned at the plugin's tag into
   `~/Library/Application Support/Magpie/tools/`; the pinned version
   `BGUTIL_VERSION` lives in `scripts/bootstrap.sh` and `magpie/toolpath.py`.
+- `magpie.youtube` (2026-12-19, plan
+  `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
+  one video through yt-dlp with `--cookies-from-browser <settings.browser>`
+  (never a cookie file). Seams: `runner` (default `tools.quiet_runner`),
+  `locate`, `updater`, and injectable clocks; tests use
+  `tests/fakes/fake_ytdlp.py`. Concurrency is `fcntl.flock` slot files plus a
+  start-gap file in `<settings folder>/locks`. yt-dlp writes into a fresh 0700
+  `.work-<id>-<random>` folder per run (Magpie's own stale ones, older than a slot wait plus two runs, are swept); its raw info JSON is never kept, only an allow-listed
+  `<id>.info.json`. On a refusal it falls back to captions + description. The
+  hidden `magpie fetch-video` command exercises it.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
 - `magpie/prompts/mission.md`: the charter's mission and the five topics.
 - `app/` (step 09) runs `bin/magpie ingest ... --json` and parses stdout.

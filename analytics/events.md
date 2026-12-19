@@ -17,3 +17,5 @@ Never the URL, path, title or note text.
 | `doctor_ran` | `magpie doctor` runs | `required_missing` count, `recommended_missing` count, `exit_code` 0\|1 | How often is a required tool missing, and does it drop to zero after the bootstrap? | `live` |
 | `ytdlp_updated` | the weekly yt-dlp update succeeded | `method` brew\|self, `duration_ms` | Does the weekly update keep working? | `live` |
 | `ytdlp_update_failed` | the weekly yt-dlp update failed | `method` brew\|self\|none, `reason` not_found\|brew_missing\|timeout\|exit_nonzero\|error | How often does the update fail, and why? | `live` |
+| `video_downloaded` | `youtube.download` ends `video` or `captions_only` | `outcome` video\|captions_only, `reason` (Reason or `none`), `cookies_read` bool, `premium_format` bool, `height_bucket` le_480\|720\|1080\|none, `duration_ms`, `fell_back` bool | How often does a link download signed in, and how often does it fall back to captions? | `live` |
+| `video_download_failed` | `youtube.download` ends `failed` | `reason` (Reason), `duration_ms` | Why do downloads fail outright? | `live` |
