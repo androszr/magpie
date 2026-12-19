@@ -35,20 +35,24 @@ def child_env():
     return {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
 
 
+# Every child reads untrusted text, so it loads no user, project or local settings: no
+# permission rules, extra directories, permission mode, hooks or settings `env` from the
+# person's own Claude setup. --strict-mcp-config keeps user MCP servers out and
+# --permission-prompts none means nobody answers a prompt. Not --bare: it skips the
+# keychain read and would break the Mac's own sign-in. Keep this before the variadic
+# --tools / --add-dir flags so the empty value stays attached to --setting-sources.
+ISOLATION_FLAGS = ("--setting-sources", "", "--strict-mcp-config",
+                   "--permission-prompts", "none")
+
+
 class SubprocessClaude:
     def __init__(self, executable="claude", runner=default_runner):
         self.executable = executable
         self.runner = runner
 
     def argv(self, add_dirs=(), no_tools=False):
-        argv = [self.executable, "-p", "--output-format", "json"]
-        if no_tools:
-            # no built-in tools, no MCP servers from user config, nobody to answer a prompt
-            argv += ["--tools", "", "--strict-mcp-config", "--permission-prompts", "none"]
-        else:
-            # Read only, and only inside the working folder and --add-dir folders: no bare
-            # allow rule (it would open every file on the Mac), no user MCP servers.
-            argv += ["--tools", "Read", "--strict-mcp-config", "--permission-prompts", "none"]
+        argv = [self.executable, "-p", "--output-format", "json", *ISOLATION_FLAGS]
+        argv += ["--tools", ""] if no_tools else ["--tools", "Read"]
         for d in add_dirs:
             argv += ["--add-dir", str(d)]
         return argv

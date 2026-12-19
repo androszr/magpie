@@ -81,7 +81,7 @@ The knowledge base is `{kb}`.
   `## Summary`, `## Why it matters` and the key points.
 - `notes/<date>-<slug>.transcript.md`: a video's full transcript, beside its note.
 - `notes/<date>-<slug>.source.md`: an article's full extracted text, beside its note.
-- `notes/<date>-<slug>-frames/`: thumbnails of the frames the note cites.
+- `notes/<date>-<slug>-frames/`: every frame cut from the video, full size.
 - `baseline.md`: "where we are today", the page written from the team film.
 
 ## How to answer

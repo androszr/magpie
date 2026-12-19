@@ -55,6 +55,7 @@ public enum FailureReason: Equatable {
             case "http_error": return "Failed: the website answered with an error"
             case "too_large": return "Failed: the page is too large to read"
             case "unsupported_content": return "Failed: the link is not a web page"
+            case "unsupported_video_format": return "Failed: this file is not a plain video, so Magpie did not open it"
             case "no_text": return "Failed: the page has too little text to read"
             case "tool_missing": return "Failed: a free tool is missing (run bin/magpie doctor)"
             case "fetch_failed": return "Failed: the page could not be fetched"
