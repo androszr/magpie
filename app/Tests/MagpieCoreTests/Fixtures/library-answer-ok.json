@@ -1,0 +1,4 @@
+{"event": "answer", "status": "ok", "mode": "ask", "answer_markdown": "x",
+ "paragraphs": [{"text": "Agents plan.", "sources": [1]}, {"text": "They also act.", "sources": [1, 2]}],
+ "sources": [{"n": 1, "title": "Agents at work", "path": "/kb/notes/agents.md", "label": "Agents at work"}, {"n": 2, "title": "Second", "path": "/kb/notes/second.md", "label": "Second"}],
+ "not_covered": ["Pricing"], "uncited": ["Maybe."], "saved_path": "/kb/answers/a.md", "warnings": [], "error": null}

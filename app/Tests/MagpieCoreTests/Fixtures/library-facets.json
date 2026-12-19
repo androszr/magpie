@@ -1,0 +1,9 @@
+{"backend": "fts", "notes": 12,
+ "topics": [{"slug": "agents", "name": "Agents", "count": 5}],
+ "kinds": [{"value": "article", "count": 8}, {"value": "video", "count": 4}],
+ "vendors": [{"name": "Anthropic", "count": 6}],
+ "models": [{"name": "Claude", "count": 6}],
+ "tools": [{"name": "Claude Code", "count": 2}],
+ "tags": [{"name": "agents", "count": 3}],
+ "baseline": [{"value": "extends", "count": 2}],
+ "months": [{"month": "2026-12", "count": 7}]}
