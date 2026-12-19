@@ -237,11 +237,20 @@ private struct StageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: Signal.Space.sm) {
-                Text(job.title ?? job.input)
-                    .font(Signal.prose(13, weight: .semibold))
-                    .foregroundStyle(Signal.text)
-                    .lineLimit(2).truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(job.title ?? job.input)
+                        .font(Signal.prose(13, weight: .semibold))
+                        .foregroundStyle(Signal.text)
+                        .lineLimit(2).truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if job.title != nil {
+                        // The title came first; the link stays beside it, one quiet line.
+                        Text(job.input)
+                            .font(Signal.prose(11))
+                            .foregroundStyle(Signal.muted)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
                 Spacer(minLength: Signal.Space.xs)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let seconds = Int(context.date.timeIntervalSince(job.startedAt ?? job.createdAt))

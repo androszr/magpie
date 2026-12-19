@@ -64,8 +64,16 @@ class Base(unittest.TestCase):
             return youtube.download(url, out, sleep=lambda s: None, lock_dir=locks, **kw)
 
         self.updater_warning = None
+        self.early_title = None
+        self.title_lookups = []
+
+        def title_lookup(canon):
+            self.title_lookups.append(canon)
+            return self.early_title
+
         seams = {"runner": runner, "locate": locate, "claude": self.claude,
-                 "updater": updater, "download": download, "today": date(2026, 12, 19)}
+                 "updater": updater, "download": download, "today": date(2026, 12, 19),
+                 "title_lookup": title_lookup}
         p = mock.patch.dict(youtube_ingest.SEAMS, seams)
         p.start()
         self.addCleanup(p.stop)
@@ -79,6 +87,7 @@ class Base(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         code = cli.main(["ingest", url, "--kb", self.kb, "--json"], out, err)
         lines = [json.loads(l) for l in out.getvalue().splitlines() if l.strip()]
+        self.lines = lines
         result = [l for l in lines if l["event"] == "result"][0]
         stages = [l["stage"] for l in lines if l["event"] == "progress"]
         self.check_hygiene(out.getvalue(), err.getvalue())
@@ -344,3 +353,68 @@ class KbTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EarlyTitleTests(Base):
+    def events_in_order(self):
+        return [(l["event"], l.get("stage") or l.get("title")) for l in self.lines]
+
+    def finished(self):
+        return [e for e in self.tracked() if e.get("event") == "youtube_ingest_finished"][0]
+
+    def test_the_title_arrives_before_the_download(self):
+        self.early_title = "  How Revolut\nCut   Costs  "
+        code, stages, result = self.run_cli(SHARE)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.title_lookups, [CANON])
+        order = self.events_in_order()
+        self.assertEqual([t for e, t in order if e == "title"], ["How Revolut Cut Costs"])
+        self.assertLess(order.index(("title", "How Revolut Cut Costs")),
+                        order.index(("progress", "downloading")))
+        self.assertEqual(stages[:3], ["queued", "updating_tools", "downloading"])
+        self.assertEqual(self.finished()["title_source"], "oembed")
+
+    def test_without_an_early_title_the_download_names_it(self):
+        code, _, _ = self.run_cli(SHARE)
+        self.assertEqual(code, 0)
+        order = self.events_in_order()
+        titles = [t for e, t in order if e == "title"]
+        self.assertEqual(titles, ['Open models: "cheaper" retail AI'])
+        self.assertGreater(order.index(("title", titles[0])), order.index(("progress", "downloading")))
+        self.assertEqual(self.finished()["title_source"], "download")
+
+    def test_a_duplicate_looks_nothing_up(self):
+        self.run_cli(SHARE)
+        self.title_lookups.clear()
+        self.run_cli(SHORT)
+        self.assertEqual(self.title_lookups, [])
+
+    def test_oembed_title_reads_the_answer_and_never_fails(self):
+        from magpie import fetch
+        seen = []
+
+        def fake(url, **kw):
+            seen.append((url, kw))
+            return fetch.Page(url, 200, "application/json", "utf-8", json.dumps({"title": "A  video"}))
+
+        with mock.patch.object(fetch, "fetch_page", fake):
+            self.assertEqual(youtube_ingest.oembed_title(CANON), "A video")
+        url, kw = seen[0]
+        self.assertTrue(url.startswith("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com"))
+        self.assertEqual(kw["accept"], ("application/json",))
+        for answer in (lambda url, **kw: fetch.Page(url, 200, "application/json", None, "not json"),
+                       lambda url, **kw: fetch.Page(url, 200, "application/json", None, "[1]"),
+                       lambda url, **kw: fetch.Page(url, 200, "application/json", None, '{"title": 5}')):
+            with mock.patch.object(fetch, "fetch_page", answer):
+                self.assertIsNone(youtube_ingest.oembed_title(CANON))
+
+        def refuse(url, **kw):
+            raise fetch.FetchError("http_error")
+
+        with mock.patch.object(fetch, "fetch_page", refuse):
+            self.assertIsNone(youtube_ingest.oembed_title(CANON))
+
+    def test_clean_title_is_one_capped_line(self):
+        self.assertIsNone(youtube_ingest.clean_title("   "))
+        self.assertIsNone(youtube_ingest.clean_title(None))
+        self.assertEqual(len(youtube_ingest.clean_title("x" * 1000)), youtube_ingest.TITLE_MAX)

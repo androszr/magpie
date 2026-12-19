@@ -28,11 +28,17 @@ line. Diagnostics, warnings and tracebacks go to stderr, never stdout.
 
 ```
 {"event": "progress", "stage": "fetching", "message": "..."}
+{"event": "title", "title": "..."}
 {"event": "result", "status": "ok", "note_path": "...", "title": "...", "kind": "article", "warnings": [], "error": null}
 ```
 
 The `result` line is last and carries exactly the keys `event, status,
 note_path, title, kind, warnings, error`.
+
+A `title` line (optional, at most one per source, one line of at most 300
+characters) names the item while it is still running, so the app can show it
+beside the link; the result's `title` stays authoritative. In human mode it is
+`[title] ...` on stderr. A reader ignores an event it does not know.
 
 ## Stages
 
@@ -163,6 +169,11 @@ map to it) and only that address reaches yt-dlp.
   `finally` (a killed process can leave one; macOS clears `$TMPDIR`). Only the reason enum and
   its plain sentence leave `magpie.youtube`; yt-dlp's own text never reaches a note, a
   message, a warning or the log, and no sentence names a cookie.
+- **Early title:** after the `updating_tools` line, one signed-out request to YouTube's
+  oEmbed endpoint (`https://www.youtube.com/oembed?format=json&url=<clean address>`, through
+  `magpie.fetch` with `application/json` accepted, 5 s reads, 64 KB) supplies the `title`
+  line before the download. Any failure is silent; the title then comes from the download's
+  info. A repeat looks nothing up. `youtube_ingest_finished` records `title_source`.
 - A failed weekly yt-dlp update is the warning `Couldn't refresh the video downloader this
   week; used the installed version.` and the ingest goes on. Two runs of one link at once are
   serialised by a per-id lock in the settings folder, so the second reports the first's note.

@@ -198,6 +198,8 @@ public struct Job: Identifiable, Codable, Equatable {
         case .progress(let stage, _):
             job.state = .running
             if !stage.isEmpty { job.latestStage = stage }
+        case .title(let title):
+            job.title = title
         case .result(let result):
             job.finishedAt = now
             if let title = result.title { job.title = title }
