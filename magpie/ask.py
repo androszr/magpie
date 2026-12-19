@@ -328,6 +328,10 @@ def digest_sources(kb_dir, *, topic: Optional[str], since: Optional[str], baseli
         warnings.append("digest_cut")
     if not sources:
         raise AskError("nothing_retrieved", warnings=warnings)
+    if baseline and sources[0].rel_path != "baseline.md":
+        # the prompt tells Claude source 1 is the baseline page: never hand it a note instead
+        raise AskError("nothing_retrieved", "The page Where we are today is empty: file the baseline "
+                       "video again.", warnings=warnings)
     return sources, backend, warnings
 
 

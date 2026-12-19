@@ -294,6 +294,16 @@ class DigestTests(AskCase):
         self.assertIn("Extends the baseline", prompt)
         self.assertNotIn("Cooking with open flame", prompt)
 
+    def test_empty_baseline_page_is_never_passed_off_as_source_one(self):
+        Path(self.kb, "baseline.md").write_text("---\ntitle: \"Where we are today\"\n---\n\n",
+                                                encoding="utf-8")
+        self.note("Extends the baseline", day="2026-06-10", baseline="extends")
+        fake = FakeClaude(reply([{"text": "Changed.", "sources": [1]}]))
+        o = self.digest(fake, baseline=True)
+        self.assertEqual(o.error, "nothing_retrieved")
+        self.assertIn("empty", o.message)
+        self.assertEqual(fake.calls, [])
+
     def test_disagreements_drop_single_source_paragraphs(self):
         fake = FakeClaude(reply([{"text": "Alone.", "sources": [1]}, {"text": "Both.", "sources": [1, 2]}]))
         o = self.digest(fake, disagreements=True)
