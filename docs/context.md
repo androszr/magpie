@@ -258,8 +258,12 @@ Decisions, all 2026-12-19:
   keychain sign-in. Residual: plugins are still listed, but no hook runs. Ask in Terminal is
   unchanged on purpose.
 - The five iOS build, test and guard gates and the two iOS workflows were
-  removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
+  removed; the iOS guard scripts under `scripts/`
   stay on disk, dormant, and nothing runs them (same plan).
+- The iOS preflight profile was replaced on 2026-12-19 by
+  `.claude/skills/buildidea/PREFLIGHT-mac-python.md` (checks M1-M13; BLOCK only
+  where `tests/test_hermetic.py` would fail), plan
+  `plans/2026-12-19-mac-python-preflight-profile.md`.
 
 ## Conventions
 
@@ -271,20 +275,20 @@ coding.
 1. **Stdlib-only Python 3.9 pipeline.** Every module in `magpie/` starts with
    `from __future__ import annotations`, imports only the standard library and
    `magpie.*`, and parses with `ast.parse(..., feature_version=(3, 9))`.
-   *(tests/test_hermetic.py, verifier)*
+   *(tests/test_hermetic.py, preflight M2/M3, verifier)*
 2. **Tools are faked subprocess seams.** Only `magpie/tools.py` imports
    `subprocess`; claude, yt-dlp, ffmpeg, mw, the extractor and curl run through
    it; no test runs a real tool, the network, the real `~/Magpie` folder or the
-   real claude CLI. *(tests/test_hermetic.py, verifier grep)*
+   real claude CLI. *(tests/test_hermetic.py, preflight M4, verifier grep)*
 3. **Nothing leaves the Mac.** No module in `magpie/` except `magpie/fetch.py`
    (the single guarded page fetch) imports `urllib.request`, `http.client`,
    `socket`, `ssl` or `smtplib`; other network happens only inside the
    named local tools; nothing is uploaded or posted; MacWhisper cloud engines
    are never selected; Claude runs only as the Mac's CLI, never with an API key
-   or the SDK. *(test_hermetic, security reviewer)*
+   or the SDK. *(test_hermetic, preflight M5/M6/M8, security reviewer)*
 4. **Cookies are never stored.** yt-dlp reads the session with
    `--cookies-from-browser <browser>` only; never a cookie file, and never a
-   cookie in a file, note, log, analytics event or test fixture. *(security
+   cookie in a file, note, log, analytics event or test fixture. *(preflight M7, security
    reviewer, verifier grep)*
 5. **Local analytics only.** Every event goes through `magpie/analytics.py`
    `track()` to a local JSONL file; safe props only; `analytics/events.md`
