@@ -26,10 +26,12 @@ Never the URL, path, title or note text.
 | `youtube_ingest_finished` | a YouTube ingest returns ok | `outcome` full\|captions_fallback\|duplicate, `refusal_reason` (a `youtube.Reason` value, or `none`), `duration_bucket` lt5m\|5to20m\|20to60m\|gt60m\|unknown, `had_captions` bool, `tools_updated` bool, `elapsed_ms` | How often does a pasted YouTube link get the full signed-in video read, and when not, why not? | `live` |
 | `youtube_ingest_failed` | a YouTube ingest ends failed | `reason` (an error reason), `stage` (the fixed stage it failed in), `elapsed_ms` | Why do YouTube ingests fail outright? | `live` |
 | `menubar_opened` | the menu-bar panel is shown | `prefilled` bool (the clipboard filled the box) | Is the panel used? | `live` |
-| `menubar_ingest_started` | a job is queued from the panel | `input_kind` link\|file, `prefilled` bool, `queued_behind` count | How is the panel used to send things in? | `live` |
-| `menubar_ingest_finished` | a panel job's result is `ok` | `kind` article\|video\|other, `duration_ms`, `warnings_count` | How often does a panel ingest end in a note? | `live` |
-| `menubar_ingest_failed` | a panel job fails | `reason` (pipeline reason, or launch_failed\|pipeline_missing\|no_result\|bad_usage\|crashed\|interrupted\|unknown), `duration_ms` | Why do panel ingests fail? | `live` |
-| `menubar_note_opened` | "Open note" pressed and the note exists | `kind` | Do people go straight to the note? | `live` |
+| `job_queued` | a pasted input joins the queue (or is refused as a duplicate) | `kind_guess` article\|video\|file, `queue_depth` count, `duplicate` bool | Do people paste several links at a time? | `live` |
+| `job_finished` | a panel job ends | `status` ok\|failed\|cancelled, `kind` article\|video, `duration_ms`, `waited_ms`, `reason` (pipeline reason, launch_failed\|pipeline_missing\|no_result\|bad_usage\|crashed\|interrupted\|unknown, or `none`) | How long do jobs run and wait in line, and why do they fail? | `live` |
+| `note_opened` | the app opens a filed note | `trigger` row_click\|auto\|notification | Do filed notes get read? | `live` |
+| `settings_changed` (app) | a setting is saved from the Settings window | `key` kb_dir\|browser\|max_parallel\|open_when_done, plus `browser` or `max_parallel` for those keys, never the folder path | Which settings do people change? | `live` |
+| `doctor_opened` | the Doctor window runs the check | `missing_count` | Do people hit missing tools? | `live` |
+| `kb_folder_opened` | "Open knowledge base" is pressed | `existed` bool | Is the folder visited from the menu? | `live` |
 | `kb_reindexed` | the index and topic pages were rebuilt | `trigger` ingest\|command\|open, `notes_bucket` 0\|1-9\|10-49\|50+, `changed_count`, `duration_ms` | Is the automatic rebuild running, and how much does it touch? | `live` |
 | `kb_reindex_failed` | a rebuild raised or left a page untouched | `trigger`, `reason` lock_timeout\|write_error\|markers_broken | Does the rebuild ever fail? | `live` |
 | `kb_searched` | `magpie search` runs | `terms_count`, `results_count`, `json` bool | Does search find things? | `live` |

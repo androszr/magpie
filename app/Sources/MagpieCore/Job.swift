@@ -72,6 +72,7 @@ public enum FailureReason: Equatable {
             case "baseline_invalid": return "Failed: Claude's picture of where we are today could not be checked"
             case "baseline_needs_video": return "Failed: the baseline needs a video file on this Mac"
             case "internal": return "Failed: something went wrong inside Magpie"
+            case "cancelled": return "Cancelled"
             default: return "Failed (\(code))"
             }
         }
@@ -83,10 +84,11 @@ public enum JobState: Equatable {
     case running
     case succeeded(notePath: String?, kind: String, warnings: [String])
     case failed(reason: FailureReason)
+    case cancelled
 
     public var isTerminal: Bool {
         switch self {
-        case .succeeded, .failed: return true
+        case .succeeded, .failed, .cancelled: return true
         case .queued, .running: return false
         }
     }
@@ -101,6 +103,7 @@ extension JobState: Codable {
         switch type {
         case "queued": self = .queued
         case "running": self = .running
+        case "cancelled": self = .cancelled
         case "succeeded":
             self = .succeeded(
                 notePath: ((try? c.decodeIfPresent(String.self, forKey: .notePath)) ?? nil),
@@ -120,6 +123,7 @@ extension JobState: Codable {
         switch self {
         case .queued: try c.encode("queued", forKey: .type)
         case .running: try c.encode("running", forKey: .type)
+        case .cancelled: try c.encode("cancelled", forKey: .type)
         case .succeeded(let notePath, let kind, let warnings):
             try c.encode("succeeded", forKey: .type)
             try c.encodeIfPresent(notePath, forKey: .notePath)
@@ -137,6 +141,7 @@ public struct Job: Identifiable, Codable, Equatable {
     public var input: String
     public var inputKind: InputKind
     public var createdAt: Date
+    public var startedAt: Date?
     public var finishedAt: Date?
     public var title: String?
     public var latestStage: String?
@@ -147,13 +152,14 @@ public struct Job: Identifiable, Codable, Equatable {
         self.input = input
         self.inputKind = inputKind
         self.createdAt = createdAt
+        self.startedAt = nil
         self.finishedAt = nil
         self.title = nil
         self.latestStage = nil
         self.state = state
     }
 
-    private enum Keys: String, CodingKey { case id, input, inputKind, createdAt, finishedAt, title, latestStage, state }
+    private enum Keys: String, CodingKey { case id, input, inputKind, createdAt, startedAt, finishedAt, title, latestStage, state }
 
     /// Every key is optional on read: an older or newer file never stops the app opening.
     public init(from decoder: Decoder) throws {
@@ -162,6 +168,7 @@ public struct Job: Identifiable, Codable, Equatable {
         input = ((try? c.decodeIfPresent(String.self, forKey: .input)) ?? nil) ?? ""
         inputKind = ((try? c.decodeIfPresent(InputKind.self, forKey: .inputKind)) ?? nil) ?? .link
         createdAt = ((try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? nil) ?? .distantPast
+        startedAt = (try? c.decodeIfPresent(Date.self, forKey: .startedAt)) ?? nil
         finishedAt = (try? c.decodeIfPresent(Date.self, forKey: .finishedAt)) ?? nil
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil
         latestStage = (try? c.decodeIfPresent(String.self, forKey: .latestStage)) ?? nil
@@ -174,6 +181,7 @@ public struct Job: Identifiable, Codable, Equatable {
         try c.encode(input, forKey: .input)
         try c.encode(inputKind, forKey: .inputKind)
         try c.encode(createdAt, forKey: .createdAt)
+        try c.encodeIfPresent(startedAt, forKey: .startedAt)
         try c.encodeIfPresent(finishedAt, forKey: .finishedAt)
         try c.encodeIfPresent(title, forKey: .title)
         try c.encodeIfPresent(latestStage, forKey: .latestStage)
@@ -195,6 +203,8 @@ public struct Job: Identifiable, Codable, Equatable {
             if let title = result.title { job.title = title }
             if result.status == "ok" {
                 job.state = .succeeded(notePath: result.notePath, kind: result.kind ?? "other", warnings: result.warnings)
+            } else if result.error == "cancelled" {
+                job.state = .cancelled
             } else {
                 job.state = .failed(reason: FailureReason(code: result.error ?? "unknown"))
             }

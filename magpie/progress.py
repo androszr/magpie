@@ -44,6 +44,7 @@ ERRORS = (
     "baseline_invalid",
     "baseline_needs_video",
     "internal",
+    "cancelled",
 )
 
 

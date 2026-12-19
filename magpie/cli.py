@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 import sys
+import threading
 import time
 
 from magpie import doctor as doctor_mod
@@ -46,7 +49,8 @@ def build_parser(stdout, stderr):
     st = sub.add_parser("settings", help="show or change settings")
     st_sub = st.add_subparsers(dest="action")
     get = st_sub.add_parser("get")
-    get.add_argument("key")
+    get.add_argument("key", nargs="?")
+    get.add_argument("--json", action="store_true", help="the whole settings object")
     setp = st_sub.add_parser("set")
     setp.add_argument("key")
     setp.add_argument("value")
@@ -79,6 +83,28 @@ def build_fetch_parser(stderr):
     return p
 
 
+class Cancelled(BaseException):
+    """SIGTERM arrived: a BaseException so no `except Exception` swallows it, and the
+    `finally` blocks that remove work folders still run."""
+
+
+def _install_cancel_handler():
+    """Turn SIGTERM into Cancelled. (`python -m magpie ingest --json` already leads its
+    own process group, see __main__, so the app stops every helper tool with one signal.)"""
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+
+    def _raise(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # one cancel is enough
+        raise Cancelled()
+
+    previous = signal.signal(signal.SIGTERM, _raise)
+
+    def restore():
+        signal.signal(signal.SIGTERM, previous)
+    return restore
+
+
 def _cmd_ingest(args, stdout, stderr) -> int:
     settings, warnings = settings_mod.load()
     kb_dir = args.kb if args.kb else str(settings_mod.kb_dir(settings))
@@ -86,11 +112,17 @@ def _cmd_ingest(args, stdout, stderr) -> int:
     started = time.time()
     kind, _ = ingest_mod.classify_source(args.source)
     track("ingest_started", {"kind": kind or "unknown", "role": args.role, "json": bool(args.json)})
-    if args.role == "baseline":
-        result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings,
-                                       force=bool(args.force))
-    else:
-        result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings)
+    restore = _install_cancel_handler()
+    try:
+        if args.role == "baseline":
+            result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings,
+                                           force=bool(args.force))
+        else:
+            result = ingest_mod.run_ingest(args.source, kb_dir, args.role, emitter, settings)
+    except Cancelled:
+        result = Result("failed", kind=kind, error="cancelled")
+    finally:
+        restore()
     result.warnings = list(warnings) + list(result.warnings)
     emitter.result(result)
     track("ingest_finished", {
@@ -195,6 +227,11 @@ def _cmd_settings(args, stdout, stderr) -> int:
     for w in warnings:
         stderr.write("warning: %s\n" % w)
     if args.action is None:
+        out = dict(settings)
+        out["path"] = str(settings_mod.settings_path())
+        stdout.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")
+        return 0
+    if args.action == "get" and (args.json or args.key is None):
         out = dict(settings)
         out["path"] = str(settings_mod.settings_path())
         stdout.write(json.dumps(out, ensure_ascii=False, sort_keys=True) + "\n")

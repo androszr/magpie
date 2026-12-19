@@ -16,6 +16,7 @@ DEFAULTS: Dict[str, Any] = {
     "kb_dir": "~/Magpie/Knowledge",
     "browser": "chrome",
     "max_parallel": 2,
+    "open_when_done": False,
     "transcribe_model": "parakeet-pro:nvidia_parakeet-v3_494MB",
     "ytdlp_last_update": None,
 }
@@ -39,6 +40,8 @@ def _valid(key: str, value: Any) -> bool:
         return isinstance(value, str) and value in BROWSERS
     if key == "max_parallel":
         return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 4
+    if key == "open_when_done":
+        return isinstance(value, bool)
     if key == "transcribe_model":
         return (isinstance(value, str) and bool(value.strip())
                 and not value.strip().lower().startswith(CLOUD_PREFIXES))
@@ -117,6 +120,14 @@ def coerce(key: str, raw: str) -> Any:
             value = int(raw)
         except ValueError:
             raise ValueError("max_parallel must be a whole number 1 to 4")
+    elif key == "open_when_done":
+        if raw.lower() not in ("true", "false"):
+            raise ValueError("open_when_done must be true or false")
+        value = raw.lower() == "true"
+    elif key == "kb_dir":
+        value = os.path.expanduser(raw.strip())
+        if not os.path.isabs(value):
+            raise ValueError("kb_dir must be an absolute folder path")
     elif key == "ytdlp_last_update" and raw.lower() in ("null", "none", ""):
         value = None
     if not _valid(key, value):
