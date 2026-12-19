@@ -4,6 +4,7 @@ import XCTest
 final class FakeLauncher: PipelineLaunching {
     struct Launch {
         let input: String
+        var base: String? = nil
         let onEvent: (PipelineEvent) -> Void
         let onExit: (Int32, Bool, String) -> Void
     }
@@ -11,9 +12,9 @@ final class FakeLauncher: PipelineLaunching {
     var terminated = 0
     var failure: Error?
 
-    func launch(input: String, onEvent: @escaping (PipelineEvent) -> Void, onExit: @escaping (Int32, Bool, String) -> Void) throws -> PipelineHandle {
+    func launch(input: String, base: String?, onEvent: @escaping (PipelineEvent) -> Void, onExit: @escaping (Int32, Bool, String) -> Void) throws -> PipelineHandle {
         if let failure = failure { throw failure }
-        launches.append(Launch(input: input, onEvent: onEvent, onExit: onExit))
+        launches.append(Launch(input: input, base: base, onEvent: onEvent, onExit: onExit))
         return PipelineHandle { [unowned self] in self.terminated += 1 }
     }
 }
@@ -175,6 +176,39 @@ final class JobsStoreTests: XCTestCase {
         s.draft = "https://example.com/a"; s.ingest()
         s.shutdown()
         XCTAssertEqual(launcher.terminated, 1)
+    }
+
+    func testIngestStampsTheCurrentKnowledgeBaseOnTheJob() {
+        let s = makeStore()
+        s.applyBases(KnowledgeBaseList.decode(Fixture.data("kb-list.json")))
+        s.draft = "https://example.com/a"; s.ingest()
+        XCTAssertEqual(s.jobs[0].kbId, "cooking")
+        XCTAssertEqual(launcher.launches[0].base, "cooking")
+        XCTAssertEqual(s.baseCaption(for: s.jobs[0]), "Cooking")
+        // switching later does not move the job that is already queued
+        var list = s.bases
+        list.current = "ai-corporate"
+        s.applyBases(list)
+        XCTAssertEqual(s.jobs[0].kbId, "cooking")
+        s.draft = "https://example.com/a"; s.ingest()
+        XCTAssertEqual(s.jobs.count, 2, "the same link into another knowledge base is its own job")
+        XCTAssertEqual(launcher.launches.count, 1, "the second waits for the one slot")
+    }
+
+    func testBeforeTheListIsLoadedAJobNamesNoBase() {
+        let s = makeStore()
+        XCTAssertFalse(s.bases.loaded)
+        s.draft = "https://example.com/a"; s.ingest()
+        XCTAssertNil(s.jobs[0].kbId)
+        XCTAssertNil(launcher.launches[0].base)
+        XCTAssertNil(s.baseCaption(for: s.jobs[0]), "one knowledge base: no caption")
+    }
+
+    func testAJobFromBeforeKnowledgeBasesIsCaptionedAICorporate() {
+        let s = makeStore()
+        s.applyBases(KnowledgeBaseList.decode(Fixture.data("kb-list.json")))
+        XCTAssertEqual(s.bases.current, "cooking")
+        XCTAssertEqual(s.baseCaption(for: Job(input: "x", inputKind: .link)), "AI Corporate")
     }
 
     func testFileURLDraftIsPassedAsPath() {

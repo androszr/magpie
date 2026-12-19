@@ -27,6 +27,7 @@ ERRORS = (
     "http_error",
     "too_large",
     "unsupported_content",
+    "unsupported_video_format",
     "no_text",
     "tool_missing",
     "fetch_failed",
@@ -45,6 +46,7 @@ ERRORS = (
     "baseline_needs_video",
     "internal",
     "cancelled",
+    "unknown_base",
 )
 
 

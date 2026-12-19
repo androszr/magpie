@@ -10,7 +10,7 @@ import os
 import re
 from typing import Callable, List, NamedTuple, Optional
 
-from magpie import tools
+from magpie import media_input, tools
 
 LOCAL_ENGINES = frozenset(["whisperkit", "parakeet", "parakeet-pro", "whispercpp"])
 CLOUD_ENGINES = frozenset(["deepgram", "assemblyai", "elevenlabs", "groq", "cohere",
@@ -49,7 +49,7 @@ def check_local_model(model_id: str) -> str:
 
 
 def audio_args(ffmpeg: str, video: str, wav: str) -> List[str]:
-    return [ffmpeg, "-nostdin", "-y", "-v", "error", "-protocol_whitelist", "file", "-i", str(video),
+    return [ffmpeg, "-nostdin", "-y", "-v", "error", *media_input.input_guard_args(), "-i", str(video),
             "-vn", "-ac", "1", "-ar", "16000", str(wav)]
 
 

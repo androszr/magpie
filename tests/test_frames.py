@@ -23,6 +23,8 @@ class ArgsTests(unittest.TestCase):
         self.assertEqual(sum(1 for a in argv if "scene" in a), 1)
         self.assertNotIn("nokey", " ".join(argv))
         self.assertLess(argv.index("-protocol_whitelist"), argv.index("-i"))
+        self.assertEqual(argv[argv.index("-format_whitelist") + 1], "mov,matroska")
+        self.assertLess(argv.index("-format_whitelist"), argv.index("-i"))
         self.assertEqual(argv[argv.index("-protocol_whitelist") + 1], "file")
 
     def test_constants(self):
@@ -58,6 +60,80 @@ class ThinTests(unittest.TestCase):
 
 
 
+def _probe_answer(format_name="mov,mp4,m4a,3gp,3g2,mj2", **extra):
+    fmt = {"duration": "1"}
+    if format_name is not None:
+        fmt["format_name"] = format_name
+    fmt.update(extra)
+    return completed(json.dumps({"streams": [{"codec_type": "video"}], "format": fmt}))
+
+
+class FormatGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.trap = os.path.join(self.dir, "trap.mp4")
+
+    def refused(self, proc, text="x"):
+        Path(self.trap).write_text(text)
+        with self.assertRaises(frames.FramesError) as cm:
+            frames.probe(self.trap, ffprobe="ffprobe", runner=FakeRunner(proc))
+        self.assertEqual(cm.exception.reason, "unsupported_video_format")
+        return cm.exception
+
+    def test_concat_list_is_refused(self):
+        self.refused(_probe_answer("concat"), "ffconcat version 1.0\nfile '/etc/hosts'\n")
+
+    def test_hls_playlist_is_refused(self):
+        self.refused(_probe_answer("hls"), "#EXTM3U\n#EXTINF:1,\n/etc/hosts\n#EXT-X-ENDLIST\n")
+
+    def test_whitelist_refusal_on_stderr_is_refused(self):
+        self.refused(completed("{}", returncode=1,
+                               stderr="[concat @ 0x1] Format not on whitelist 'mov,matroska'\n"))
+
+    def test_damaged_video_is_unsupported_content(self):
+        Path(self.trap).write_text("x")
+        proc = completed("{\n\n}\n", returncode=1,
+                         stderr="[mov,mp4,m4a,3gp,3g2,mj2 @ 0x1] moov atom not found\n")
+        with self.assertRaises(frames.FramesError) as cm:
+            frames.probe(self.trap, ffprobe="ffprobe", runner=FakeRunner(proc))
+        self.assertEqual(cm.exception.reason, "unsupported_content")
+
+    def test_empty_answer_from_no_allowed_demuxer_is_refused(self):
+        self.refused(completed("{\n\n}\n", returncode=1,
+                               stderr="/x/hls.m3u8: Invalid data found when processing input\n"))
+
+    def test_missing_format_name_is_refused(self):
+        self.refused(_probe_answer(None))
+
+    def test_unknown_and_lookalike_formats_are_refused(self):
+        for name in ("dash", "image2", "imf", "mp3", "mp4mov", "", None, ["mov"]):
+            with self.subTest(name=name):
+                self.refused(_probe_answer(name))
+
+    def test_mp4_and_mkv_family_pass(self):
+        for name in ("mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm", "MOV,MP4"):
+            with self.subTest(name=name):
+                info = frames.probe("v.mp4", ffprobe="ffprobe", runner=FakeRunner(_probe_answer(name)))
+                self.assertTrue(info.has_video)
+
+    def test_probe_and_ffmpeg_args_restrict_formats(self):
+        r = FakeRunner(_probe_answer())
+        frames.probe("v.mp4", ffprobe="ffprobe", runner=r)
+        for argv, stop in ((r.calls[0]["argv"], "v.mp4"),
+                           (frames.build_ffmpeg_args("ffmpeg", "v.mp4", "/d"), "-i")):
+            self.assertEqual(argv[argv.index("-format_whitelist") + 1], "mov,matroska")
+            self.assertEqual(argv[argv.index("-protocol_whitelist") + 1], "file")
+            self.assertLess(argv.index("-format_whitelist"), argv.index(stop))
+            self.assertLess(argv.index("-protocol_whitelist"), argv.index(stop))
+
+    def test_refusal_detail_names_no_path(self):
+        e = self.refused(_probe_answer("concat"))
+        self.assertNotIn("trap.mp4", str(e))
+        self.assertNotIn(self.dir, str(e))
+        self.assertNotIn("concat", str(e))
+
+
 class ProbeAndCutTests(unittest.TestCase):
     def test_probe_reads_duration_and_streams(self):
         info = frames.probe("v.mp4", ffprobe="ffprobe",
@@ -70,7 +146,7 @@ class ProbeAndCutTests(unittest.TestCase):
         self.assertEqual(r.calls[0]["argv"][r.calls[0]["argv"].index("-protocol_whitelist") + 1], "file")
 
     def test_probe_without_audio(self):
-        data = {"streams": [{"codec_type": "video"}], "format": {"duration": "3"}}
+        data = {"streams": [{"codec_type": "video"}], "format": {"duration": "3", "format_name": "mov,mp4,m4a,3gp,3g2,mj2"}}
         info = frames.probe("v.mp4", ffprobe="ffprobe", runner=FakeRunner(completed(json.dumps(data))))
         self.assertFalse(info.has_audio)
 

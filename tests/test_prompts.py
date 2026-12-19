@@ -1,7 +1,7 @@
 import unittest
 
 from magpie import prompts
-from magpie.kb import TOPICS
+from magpie.topics import TOPIC_SLUGS as TOPICS
 
 
 class PromptTests(unittest.TestCase):

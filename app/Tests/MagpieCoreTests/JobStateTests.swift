@@ -2,6 +2,10 @@ import XCTest
 @testable import MagpieCore
 
 final class JobStateTests: XCTestCase {
+    func testUnknownBaseFailureHasPlainWords() {
+        XCTAssertEqual(FailureReason(code: "unknown_base").plainText, "Failed: that knowledge base is no longer listed")
+    }
+
     func testArticleOkSucceeds() {
         let job = replay("article-ok.jsonl", exit: 0)
         XCTAssertEqual(job.state, .succeeded(notePath: "/tmp/kb/notes/2026-12-19-an-article.md", kind: "article", warnings: []))
@@ -93,7 +97,7 @@ final class JobStateTests: XCTestCase {
         XCTAssertNotEqual(FailureReason.pipeline("fetch_failed").plainText, "Failed (fetch_failed)")
         for code in ["bad_url", "blocked_address", "http_error", "too_large",
                      "unsupported_content", "no_text", "invalid_claude_output",
-                     "transcribe_model_not_local", "frames_failed"] {
+                     "transcribe_model_not_local", "frames_failed", "unsupported_video_format"] {
             XCTAssertNotEqual(FailureReason.pipeline(code).plainText, "Failed (\(code))", code)
         }
         XCTAssertEqual(FailureReason(code: "no_result"), .noResult)

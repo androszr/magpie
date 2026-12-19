@@ -18,7 +18,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from magpie import chunks as chunks_mod
 from magpie import entities, kb_index, textfold
 from magpie.analytics import track
-from magpie.topics import TOPIC_SLUGS
+from magpie import topics as topics_mod
 
 SCHEMA_VERSION = 1
 BUSY_TIMEOUT = 5.0
@@ -490,7 +490,7 @@ def search_chunks(conn: sqlite3.Connection, strict: List[str], loose: List[str],
 def topics_of(conn: sqlite3.Connection, rel_path: str) -> List[str]:
     rows = conn.execute("SELECT t.topic FROM note_topics t JOIN notes n ON n.id=t.note_id "
                         "WHERE n.rel_path=?", (rel_path,)).fetchall()
-    order = {s: i for i, s in enumerate(TOPIC_SLUGS)}
+    order = {s: i for i, s in enumerate(topics_mod.active().slugs)}
     return sorted((r[0] for r in rows), key=lambda t: order.get(t, 99))
 
 
