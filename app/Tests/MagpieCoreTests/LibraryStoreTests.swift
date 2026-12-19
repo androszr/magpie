@@ -78,6 +78,44 @@ final class LibraryStoreTests: XCTestCase {
 
     // MARK: listing
 
+    func testAListLongerThanOnePageOffersTheRestAndAppendsIt() async {
+        func page(_ paths: [String], total: Int) -> LibraryOutput {
+            let rows = paths.map { "{\"title\": \"t\", \"path\": \"\($0)\", \"kind\": \"article\"}" }.joined(separator: ",")
+            return LibraryOutput(stdout: Data("{\"backend\": \"fts\", \"total\": \(total), \"results\": [\(rows)]}".utf8), exitCode: 0)
+        }
+        let first = (0..<200).map { "/kb/notes/n\($0).md" }
+        runner.handler = { args in
+            switch args.first {
+            case "list": return args.contains("--offset") ? page(["/kb/notes/n199.md", "/kb/notes/old.md"], total: 201) : page(first, total: 201)
+            case "facets": return fixtureOutput("library-facets.json")
+            default: return LibraryOutput(stdout: Data(), exitCode: 2)
+            }
+        }
+        let store = makeStore()
+        store.windowOpened()
+        await store.waitForListing()
+        XCTAssertEqual(store.rows.count, 200)
+        XCTAssertTrue(store.canLoadMore)
+        store.loadMore()
+        XCTAssertTrue(store.loadingMore)
+        await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--limit", "200", "--offset", "200", "--json"])
+        XCTAssertEqual(store.rows.count, 201)
+        XCTAssertEqual(store.rows.last?.path, "/kb/notes/old.md")
+        XCTAssertFalse(store.loadingMore)
+        XCTAssertFalse(store.canLoadMore)
+    }
+
+    func testNothingMoreOfferedWhenTheWholeListIsShown() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened()
+        await store.waitForListing()
+        XCTAssertFalse(store.canLoadMore)   // two notes, total two: nothing more to show
+        store.loadMore()
+        XCTAssertFalse(store.loadingMore)
+    }
+
     func testEmptyQueryListsNewestFirstFromTheList() async {
         routeDefault()
         let store = makeStore()

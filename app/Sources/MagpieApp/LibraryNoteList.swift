@@ -49,6 +49,18 @@ struct LibraryNoteList: View {
                     .padding(.vertical, 2)
                     .tag(row.path)
                 }
+                if library.canLoadMore {
+                    HStack {
+                        Text("Showing \(library.rows.count) of \(library.total)").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if library.loadingMore {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button("Show more") { library.loadMore() }.controlSize(.small)
+                        }
+                    }
+                    .onAppear { library.loadMore() }
+                }
             }
         }
     }

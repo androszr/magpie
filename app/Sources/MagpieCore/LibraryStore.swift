@@ -50,6 +50,7 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var rows: [NoteRow] = []
     @Published public private(set) var total = 0
     @Published public private(set) var listState: ListState = .idle
+    @Published public private(set) var loadingMore = false
     @Published public private(set) var backend = "fts"
     @Published public private(set) var facets = FacetsResponse()
     @Published public var tab: LibraryTab = .browse
@@ -169,6 +170,7 @@ public final class LibraryStore: ObservableObject {
     public func windowClosed() {
         listingTask?.cancel(); selectionTask?.cancel(); facetsTask?.cancel()
         listingGeneration += 1; selectionGeneration += 1
+        loadingMore = false
         if isAsking { stopAsking() }
         if listState == .loading { listState = .idle }
         fireOpenedIfPending()   // closed before the counts arrived: report what is known
@@ -213,6 +215,7 @@ public final class LibraryStore: ObservableObject {
 
     private func scheduleListing(immediate: Bool = false) {
         listingGeneration += 1
+        loadingMore = false
         let generation = listingGeneration
         listingTask?.cancel()
         let pause = debounceNanos
@@ -263,6 +266,27 @@ public final class LibraryStore: ObservableObject {
         } catch {
             guard generation == listingGeneration else { return }
             failList(error)
+        }
+    }
+
+    /// The list shows the newest 200; more of the library is a press away, never silently cut.
+    public var canLoadMore: Bool { listState == .loaded && rows.count < total }
+
+    /// The next page of the plain list (searches return everything they found at once).
+    public func loadMore() {
+        guard canLoadMore, !loadingMore else { return }
+        let generation = listingGeneration
+        let arguments = LibraryArguments.list(filters: filters, offset: rows.count)
+        loadingMore = true
+        listingTask = Task { [weak self] in
+            guard let self else { return }
+            let out = try? await self.runner.run(arguments)
+            guard generation == self.listingGeneration else { return }
+            self.loadingMore = false
+            guard let out, out.exitCode <= 1, let reply = LibraryJSON.decode(ListResponse.self, from: out.stdout) else { return }
+            let known = Set(self.rows.map(\.path))
+            self.rows += reply.results.map(NoteRow.init).filter { !known.contains($0.path) }
+            self.total = reply.total
         }
     }
 
