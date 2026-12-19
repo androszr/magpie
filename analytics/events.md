@@ -29,6 +29,7 @@ Never the URL, path, title or note text.
 | `menubar_opened` | the menu-bar panel is shown | `prefilled` bool (the clipboard filled the box) | Is the panel used? | `live` |
 | `job_queued` | a pasted input joins the queue (or is refused as a duplicate) | `kind_guess` article\|video\|file, `queue_depth` count, `duplicate` bool | Do people paste several links at a time? | `live` |
 | `job_finished` | a panel job ends | `status` ok\|failed\|cancelled, `kind` article\|video, `duration_ms`, `waited_ms`, `reason` (pipeline reason, launch_failed\|pipeline_missing\|no_result\|bad_usage\|crashed\|interrupted\|unknown, or `none`) | How long do jobs run and wait in line, and why do they fail? | `live` |
+| `job_removed` | a finished, failed or cancelled job is taken off the Recent list with its "x" | `status` ok\|failed\|cancelled | Do people tidy the Recent list, and which rows do they clear? | `live` |
 | `note_opened` | the app opens a filed note | `trigger` row_click\|auto\|notification | Do filed notes get read? | `live` |
 | `settings_changed` (app) | a setting is saved from the Settings window | `key` kb_dir\|browser\|max_parallel\|open_when_done, plus `browser` or `max_parallel` for those keys, never the folder path | Which settings do people change? | `live` |
 | `doctor_opened` | the Doctor window runs the check | `missing_count` | Do people hit missing tools? | `live` |

@@ -262,13 +262,25 @@ private struct JobRow: View {
         case .queued, .running:
             SignalIconButton(icon: "xmark", help: "Cancel", tint: Signal.muted) { store.cancel(job) }
         case .succeeded:
-            if store.canOpenNote(job) {
-                Button("Open") { store.openNote(job) }.buttonStyle(SignalButton(variant: .secondary, size: 11))
+            HStack(spacing: 4) {
+                if store.canOpenNote(job) {
+                    Button("Open") { store.openNote(job) }.buttonStyle(SignalButton(variant: .secondary, size: 11))
+                }
+                removeButton
             }
         case .failed:
-            Button("Doctor") { openDoctor() }.buttonStyle(SignalButton(variant: .danger, size: 11))
+            HStack(spacing: 4) {
+                Button("Doctor") { openDoctor() }.buttonStyle(SignalButton(variant: .danger, size: 11))
+                removeButton
+            }
         case .cancelled:
-            EmptyView()
+            removeButton
+        }
+    }
+
+    private var removeButton: some View {
+        SignalIconButton(icon: "xmark", help: "Remove from Recent (the note stays)", tint: Signal.muted) {
+            store.remove(job)
         }
     }
 

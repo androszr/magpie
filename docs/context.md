@@ -80,8 +80,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
 - `magpie.youtube` (2026-12-19, plan
   `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
-  one video through yt-dlp with `--cookies-from-browser <settings.browser>`
-  (never a cookie file). Seams: `runner` (default `tools.quiet_runner`),
+  one video through yt-dlp in Dark Army's scouting reader's order (2026-12-19): signed
+  out first; a caption request refused with YouTube's 429 fetches the video alone
+  (`captions_refused`); a bot check, sign-in wall, PO-token or 429 refusal tries again
+  with `--cookies-from-browser <settings.browser>` (never a cookie file); then captions
+  only. Signed-out first because macOS may refuse Magpie the browser's data folder, and
+  a cookies-first run then died before YouTube was asked. Seams: `runner` (default `tools.quiet_runner`),
   `locate`, `updater`, and injectable clocks; tests use
   `tests/fakes/fake_ytdlp.py`. Concurrency is `fcntl.flock` slot files plus a
   start-gap file in `<settings folder>/locks`. yt-dlp writes into a fresh 0700

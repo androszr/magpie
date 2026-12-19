@@ -107,6 +107,15 @@ public struct JobQueue {
         }
     }
 
+    /// Take a finished, failed or cancelled job off the list. A waiting or running job is
+    /// left alone: that is `cancel`. The note itself is never touched. True when removed.
+    @discardableResult
+    public mutating func remove(id: UUID) -> Bool {
+        guard let i = jobs.firstIndex(where: { $0.id == id }), jobs[i].state.isTerminal else { return false }
+        jobs.remove(at: i)
+        return true
+    }
+
     public mutating func setMaxParallel(_ n: Int, now: Date) -> [QueueEffect] {
         maxParallel = min(Self.parallelRange.upperBound, max(Self.parallelRange.lowerBound, n))
         return fill(now: now)
