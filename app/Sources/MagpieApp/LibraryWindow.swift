@@ -30,6 +30,12 @@ struct LibraryWindow: View {
             }
         }
         .frame(minWidth: 900, minHeight: 560)
+        .background(Signal.canvas)
+        .background(DarkWindowAppearance())
+        .environment(\.colorScheme, .dark)
+        .tint(Signal.accent)
+        .toolbarBackground(Signal.surface, for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 12) {

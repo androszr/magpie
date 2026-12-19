@@ -44,6 +44,7 @@ final class LibraryStoreTests: XCTestCase {
         "/kb/notes/agents.md": String(decoding: Fixture.data("note-article.md"), as: UTF8.self),
         "/kb/notes/second.md": String(decoding: Fixture.data("note-video.md"), as: UTF8.self),
         "/kb/baseline.md": "# Where we are today\n\nText.",
+        "/kb/notes/full.md": String(decoding: Fixture.data("note-video-full.md"), as: UTF8.self),
     ]
 
     override func setUp() {
@@ -540,5 +541,75 @@ final class LibraryStoreTests: XCTestCase {
         await store.waitForAsk()
         XCTAssertEqual(runner.calls(starting: "ask").last, ["ask", "--base=cooking", "--json", "--", "what is new"])
         XCTAssertFalse(store.configure(base: cooking), "the same base again changes nothing")
+    }
+
+    // MARK: the header card and its source button
+
+    private func fullRow() -> NoteRow { NoteRow(title: "Skills", path: "/kb/notes/full.md", kind: "video") }
+
+    func testOpeningANoteBuildsItsHeader() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(fullRow())
+        await store.waitForSelection()
+        XCTAssertEqual(store.header?.title, "Skills for agents")
+        XCTAssertEqual(store.header?.byline, "Some Channel")
+        XCTAssertEqual(store.header?.duration, "17:40")
+        XCTAssertEqual(store.header?.topics, ["automation", "skills-technical"])
+        store.select(NoteRow(title: "x", path: "/kb/notes/missing.md"))
+        await store.waitForSelection()
+        XCTAssertNil(store.header)
+    }
+
+    func testTheHeaderSourceButtonOpensTheBrowserAndIsCounted() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(fullRow())
+        await store.waitForSelection()
+        store.openSource(placement: "header")
+        XCTAssertEqual(web, [URL(string: "https://www.youtube.com/watch?v=abc123")!])
+        let opened = events.all.filter { $0.0 == "library_source_opened" }
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertEqual(opened[0].1, ["placement": .string("header"), "kind": .string("video")])
+    }
+
+    func testTheToolbarPlacementIsReported() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(fullRow())
+        await store.waitForSelection()
+        store.openSource(placement: "toolbar")
+        store.openSource(placement: "anything")
+        let placements = events.all.filter { $0.0 == "library_source_opened" }.map { $0.1["placement"] }
+        XCTAssertEqual(placements, [.string("toolbar"), .string("header")])
+    }
+
+    func testNoSourceMeansNoOpenAndNoEvent() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(NoteRow(title: "Second", path: "/kb/notes/second.md", kind: "video"))
+        await store.waitForSelection()
+        store.openSource(placement: "header")
+        XCTAssertTrue(web.isEmpty)
+        XCTAssertTrue(events.all.filter { $0.0 == "library_source_opened" }.isEmpty)
+    }
+
+    func testArrowKeysMoveTheSelectionAndStopAtTheEnds() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        func opens() -> Int { events.all.filter { $0.0 == "library_note_opened" }.count }
+        store.selectAdjacent(-1)
+        XCTAssertNil(store.selectedPath)
+        store.selectAdjacent(1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/agents.md")
+        store.selectAdjacent(-1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/agents.md")
+        store.selectAdjacent(1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        let before = opens()
+        store.selectAdjacent(1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        XCTAssertEqual(opens(), before)
     }
 }
