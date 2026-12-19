@@ -77,6 +77,34 @@ class ReadNoteTests(unittest.TestCase):
                                  "notes/2026-01-01-a.md"])
 
 
+class DurationAndChannelTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = self.tmp.name
+
+    def read(self, front):
+        p = put(self.dir, "2026-01-02-a.md", "---\ntitle: T\n%s---\nbody\n" % front)
+        return kb_index.read_note(p)
+
+    def test_read_note_duration_seconds_wins(self):
+        m = self.read('channel: "Some Channel"\nduration: "17:31"\nduration_seconds: 1500\n')
+        self.assertEqual((m.channel, m.duration_seconds), ("Some Channel", 1500))
+
+    def test_read_note_parses_duration_text(self):
+        self.assertEqual(self.read('duration: "17:31"\n').duration_seconds, 1051)
+        self.assertEqual(self.read('duration: "1:02:12"\n').duration_seconds, 3732)
+        self.assertEqual(self.read('duration: "99:99"\n').duration_seconds, 0)
+
+    def test_read_note_unknown_duration_and_channel_are_empty(self):
+        m = self.read('channel: "Unknown"\nduration: "unknown"\n')
+        self.assertEqual((m.channel, m.duration_seconds), ("", 0))
+
+    def test_read_note_without_keys_defaults(self):
+        m = self.read("")
+        self.assertEqual((m.channel, m.duration_seconds), ("", 0))
+
+
 class SpliceTests(unittest.TestCase):
     def test_fresh_page_gets_title(self):
         out = kb_index.splice_block(None, "BODY", "generated", "Title")

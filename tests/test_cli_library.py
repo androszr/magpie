@@ -40,8 +40,9 @@ class LibraryCliTests(IndexCase):
         d = json.loads(out)
         self.assertEqual(code, 0)
         self.assertEqual((d["terms"], d["backend"]), (["alpha"], "fts"))
-        self.assertEqual(sorted(d["results"][0]),
-                         ["hits", "ingested", "kind", "line", "path", "score", "title", "topics"])
+        old = {"hits", "ingested", "kind", "line", "path", "score", "title", "topics"}
+        new = {"summary", "source", "channel", "duration_seconds"}
+        self.assertEqual(set(d["results"][0]), old | new)
         self.assertTrue(os.path.isabs(d["results"][0]["path"]))
 
     def test_search_exit_codes(self):
@@ -83,13 +84,102 @@ class LibraryCliTests(IndexCase):
         self.assertEqual((code, d["backend"], d["total"]), (0, "fts", 3))
         self.assertEqual([r["title"] for r in d["results"]],
                          ["Beta on Acme", "Alpha on Acme", "Gamma solo"])
-        self.assertEqual(sorted(d["results"][0]), sorted(
-            ["title", "path", "ingested", "kind", "summary", "topics", "vendors", "models", "tools",
-             "tags", "baseline"]))
+        old = {"title", "path", "ingested", "kind", "summary", "topics", "vendors", "models", "tools",
+               "tags", "baseline"}
+        self.assertEqual(set(d["results"][0]), old | {"source", "channel", "duration_seconds"})
         code, out, _ = run("list", "--kb", self.kb, "--json", "--limit", "1", "--offset", "1",
                            "--tool", "cursor")
         d = json.loads(out)
         self.assertEqual((d["total"], [r["title"] for r in d["results"]]), (1, []))
+
+    def titles(self, *argv):
+        code, out, _ = run(*argv, "--kb", self.kb, "--json")
+        return code, [r["title"] for r in json.loads(out)["results"]]
+
+    def test_list_repeated_flag_is_or_within_and_across(self):
+        _, t = self.titles("list", "--topic", "automation", "--topic", "costs-and-invoices")
+        self.assertEqual(sorted(t), ["Alpha on Acme", "Beta on Acme", "Gamma solo"])
+        _, t = self.titles("list", "--vendor", "Acme", "--vendor", "Solo", "--tag", "cost")
+        self.assertEqual(t, ["Alpha on Acme"])
+        _, t = self.titles("list", "--topic", "automation", "--topic", "costs-and-invoices",
+                           "--vendor", "Solo")
+        self.assertEqual(t, ["Gamma solo"])
+
+    def test_search_repeated_flag_is_or_within_and_across(self):
+        _, t = self.titles("search", "words", "--topic", "automation", "--topic", "costs-and-invoices")
+        self.assertEqual(sorted(t), ["Alpha on Acme", "Beta on Acme", "Gamma solo"])
+        _, t = self.titles("search", "words", "--tool", "cursor", "--tool", "nothing", "--vendor", "Acme")
+        self.assertEqual(t, ["Alpha on Acme"])
+
+    def test_multi_value_and_sort_under_forced_scan(self):
+        with mock.patch.dict(os.environ, {"MAGPIE_FORCE_SCAN": "1"}):
+            _, t = self.titles("list", "--vendor", "Acme", "--vendor", "Solo", "--sort", "title")
+            _, s = self.titles("search", "words", "--vendor", "Acme", "--vendor", "Solo")
+            _, a = self.titles("search", "words", "--topic", "automation", "--topic", "costs-and-invoices",
+                               "--vendor", "Solo")
+        self.assertEqual(t, ["Alpha on Acme", "Beta on Acme", "Gamma solo"])
+        self.assertEqual(sorted(s), t)
+        self.assertEqual(a, ["Gamma solo"])
+
+    def test_single_flag_unchanged(self):
+        self.assertEqual(self.titles("list", "--tool", "cursor")[1], ["Alpha on Acme"])
+        self.assertEqual(self.titles("search", "words", "--tool", "cursor")[1], ["Alpha on Acme"])
+
+    def test_list_sort_orders(self):
+        self.note("Delta long", day="2026-03-01", source="https://a.com/4",
+                  extra={"channel": "Chan", "duration": "17:31", "duration_seconds": "1051"})
+        self.note("Echo longer", day="2026-02-01", source="https://a.com/5",
+                  extra={"duration": "1:02:12"})
+        self.note("Foxtrot longest", day="2026-01-01", source="https://a.com/6",
+                  extra={"duration_seconds": "5375"})
+        self.assertEqual(self.titles("list")[1][:3], ["Beta on Acme", "Alpha on Acme", "Gamma solo"])
+        self.assertEqual(self.titles("list", "--sort", "oldest")[1][:2], ["Foxtrot longest", "Echo longer"])
+        longest = self.titles("list", "--sort", "longest")[1]
+        self.assertEqual(longest, ["Foxtrot longest", "Echo longer", "Delta long",
+                                   "Beta on Acme", "Alpha on Acme", "Gamma solo"])
+        self.note("beta lower", day="2026-06-02", source="https://a.com/7")
+        self.note("\u0106ma", day="2026-06-03", source="https://a.com/8")
+        titles = self.titles("list", "--sort", "title")[1]
+        self.assertEqual([x for x in titles if x in ("Alpha on Acme", "beta lower", "\u0106ma")],
+                         ["Alpha on Acme", "beta lower", "\u0106ma"])
+
+    def test_list_sort_pages_after_sorting(self):
+        code, t = self.titles("list", "--sort", "title", "--limit", "1", "--offset", "1")
+        self.assertEqual((code, t), (0, ["Beta on Acme"]))
+
+    def test_bad_sort_is_usage_error(self):
+        self.assertEqual(run("list", "--sort", "sideways", "--kb", self.kb)[0], 2)
+
+    def test_bad_baseline_value_in_repeat_is_usage_error(self):
+        self.assertEqual(run("list", "--baseline", "confirms", "--baseline", "bogus", "--kb", self.kb)[0], 2)
+
+    def test_list_rows_carry_source_channel_duration(self):
+        self.note("Video one", day="2026-06-05", source="https://youtu.be/x", kind="video",
+                  extra={"channel": "Chan", "duration": "1:02:12", "duration_seconds": "3732"})
+        _, out, _ = run("list", "--kb", self.kb, "--json")
+        rows = {r["title"]: r for r in json.loads(out)["results"]}
+        v, a = rows["Video one"], rows["Alpha on Acme"]
+        self.assertEqual((v["channel"], v["duration_seconds"], v["source"]),
+                         ("Chan", 3732, "https://youtu.be/x"))
+        self.assertEqual((a["channel"], a["duration_seconds"], a["source"]), ("", 0, "https://a.com/1"))
+
+    def test_search_rows_carry_summary_and_extras(self):
+        self.note("Video two", day="2026-06-05", source="https://youtu.be/y", kind="video",
+                  summary="spoken words", extra={"channel": "Chan", "duration_seconds": "60"})
+        for env in ({}, {"MAGPIE_FORCE_SCAN": "1"}):
+            with mock.patch.dict(os.environ, env):
+                _, out, _ = run("search", "spoken", "--kb", self.kb, "--json")
+            r = json.loads(out)["results"][0]
+            self.assertEqual((r["channel"], r["duration_seconds"], r["source"], r["summary"]),
+                             ("Chan", 60, "https://youtu.be/y", "spoken words"))
+
+    def test_browsed_event_counts_values_and_sort(self):
+        run("list", "--vendor", "Acme", "--vendor", "Solo", "--sort", "title", "--kb", self.kb, "--json")
+        lines = Path(os.environ["MAGPIE_ANALYTICS_LOG"]).read_text(encoding="utf-8").splitlines()
+        ev = [json.loads(x) for x in lines if '"kb_browsed"' in x][-1]
+        props = ev.get("props", ev)
+        self.assertEqual((props["values_count"], props["sort"], props["filters_count"]), (2, "title", 1))
+        self.assertNotIn("Acme", json.dumps(ev))
 
     def test_facets_shape(self):
         code, out, _ = run("facets", "--kb", self.kb, "--json")

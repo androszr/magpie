@@ -65,13 +65,13 @@ def build_parser(stdout, stderr):
     rei.add_argument("--full", action="store_true", help="also rebuild the search index from nothing")
 
     def add_filters(sp):
-        sp.add_argument("--topic", default=None, help="topic slug")
-        sp.add_argument("--kind", default=None, help="article | video | baseline")
-        sp.add_argument("--vendor", default=None)
-        sp.add_argument("--model", default=None)
-        sp.add_argument("--tool", default=None)
-        sp.add_argument("--tag", default=None)
-        sp.add_argument("--baseline", default=None,
+        sp.add_argument("--topic", default=None, action="append", help="topic slug (repeatable)")
+        sp.add_argument("--kind", default=None, action="append", help="article | video | baseline (repeatable)")
+        sp.add_argument("--vendor", default=None, action="append")
+        sp.add_argument("--model", default=None, action="append")
+        sp.add_argument("--tool", default=None, action="append")
+        sp.add_argument("--tag", default=None, action="append")
+        sp.add_argument("--baseline", default=None, action="append",
                         choices=["new", "confirms", "extends", "contradicts", "unrelated"])
         sp.add_argument("--since", default=None, help="YYYY-MM-DD")
 
@@ -93,6 +93,8 @@ def build_parser(stdout, stderr):
     lst.add_argument("--json", action="store_true")
     lst.add_argument("--limit", type=int, default=50)
     lst.add_argument("--offset", type=int, default=0)
+    lst.add_argument("--sort", default="newest", choices=list(search_mod.SORTS),
+                     help="newest (default) | oldest | longest | title")
     add_filters(lst)
 
     fac = sub.add_parser("facets", help="counts for every filter")
@@ -239,7 +241,16 @@ def _cmd_reindex(args, stdout, stderr) -> int:
 
 def _filters(args):
     """The filters from the command line, or None after a usage error is written."""
-    f = {k: getattr(args, k) for k in search_mod.FILTER_KEYS if getattr(args, k, None)}
+    f = {}
+    for k in search_mod.FILTER_KEYS:
+        v = getattr(args, k, None)
+        if not v:
+            continue
+        if isinstance(v, list):
+            v = [x for x in v if x]
+            if not v:
+                continue
+        f[k] = v
     if f.get("since"):
         try:
             time.strptime(f["since"], "%Y-%m-%d")
@@ -250,10 +261,16 @@ def _filters(args):
     return f
 
 
+def _values_count(filters) -> int:
+    """How many values were asked for across every filter; counts only, never the values."""
+    return sum(len(v) if isinstance(v, list) else 1 for v in filters.values())
+
+
 def _cmd_search(args, stdout, stderr) -> int:
     if not args.terms or not " ".join(args.terms).split():
         stderr.write("usage: magpie search <terms...> [--topic T] [--kind K] [--vendor V] [--model M] "
-                     "[--tool X] [--tag G] [--baseline R] [--since DATE] [--limit N] [--kb DIR] [--json]\n")
+                     "[--tool X] [--tag G] [--baseline R] [--since DATE] [--limit N] [--kb DIR] [--json]\n"
+                     "each filter except --since may be repeated; any of its values matches\n")
         return 2
     filters = _filters(args)
     if filters is None:
@@ -264,6 +281,7 @@ def _cmd_search(args, stdout, stderr) -> int:
     track("kb_searched", {"terms_count": len(" ".join(args.terms).split()),
                           "results_count": len(hits), "json": bool(args.json),
                           "backend": report.backend, "filters_count": len(filters),
+                          "values_count": _values_count(filters),
                           "loose_only": bool(report.loose_only)})
     if args.json:
         stdout.write(json.dumps({
@@ -271,7 +289,9 @@ def _cmd_search(args, stdout, stderr) -> int:
             "backend": report.backend,
             "results": [{"title": h.title, "path": h.path, "hits": h.hits, "line": h.line,
                          "score": h.score, "ingested": h.ingested, "kind": h.kind,
-                         "topics": h.topics} for h in hits]}, ensure_ascii=False) + "\n")
+                         "topics": h.topics, "summary": h.summary, "source": h.source,
+                         "channel": h.channel, "duration_seconds": h.duration_seconds}
+                        for h in hits]}, ensure_ascii=False) + "\n")
     else:
         for h in hits:
             stdout.write("%s\n  %s\n  %s\n" % (h.title, h.path, h.line))
@@ -379,7 +399,8 @@ def _cmd_related(args, stdout, stderr) -> int:
 def _meta_row(kb, m):
     return {"title": m.title, "path": str((kb / m.rel_path).resolve()), "ingested": m.ingested,
             "kind": m.kind, "summary": m.summary, "topics": m.topics, "vendors": m.vendors,
-            "models": m.models, "tools": m.tools, "tags": m.tags, "baseline": m.baseline}
+            "models": m.models, "tools": m.tools, "tags": m.tags, "baseline": m.baseline,
+            "source": m.source, "channel": m.channel, "duration_seconds": m.duration_seconds}
 
 
 def _cmd_list(args, stdout, stderr) -> int:
@@ -391,8 +412,11 @@ def _cmd_list(args, stdout, stderr) -> int:
     kb = Path(_kb_arg(args))
     backend, metas = search_mod.library(kb)
     metas = [m for m in metas if m.kind != "baseline" and search_mod.matches(m, filters)]
+    metas = search_mod.sort_metas(metas, args.sort)
     page = metas[max(args.offset, 0):max(args.offset, 0) + max(args.limit, 0)]
-    track("kb_browsed", {"view": "list", "filters_count": len(filters), "backend": backend})
+    track("kb_browsed", {"view": "list", "filters_count": len(filters),
+                         "values_count": _values_count(filters), "sort": args.sort,
+                         "backend": backend})
     if args.json:
         stdout.write(json.dumps({"backend": backend, "total": len(metas),
                                  "results": [_meta_row(kb, m) for m in page]},
@@ -449,7 +473,8 @@ def _cmd_facets(args, stdout, stderr) -> int:
     backend, metas = search_mod.library(_kb_arg(args))
     metas = [m for m in metas if m.kind != "baseline"]
     out = facets_of(metas)
-    track("kb_browsed", {"view": "facets", "filters_count": 0, "backend": backend})
+    track("kb_browsed", {"view": "facets", "filters_count": 0, "values_count": 0,
+                         "sort": "none", "backend": backend})
     if args.json:
         d = {"backend": backend}
         d.update(out)

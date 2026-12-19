@@ -20,7 +20,7 @@ from magpie import entities, kb_index, textfold
 from magpie.analytics import track
 from magpie.topics import TOPIC_SLUGS
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 BUSY_TIMEOUT = 5.0
 TOKENIZER = "porter unicode61 remove_diacritics 2"
 WEIGHTS = (8.0, 6.0, 4.0, 1.0)  # title, names, summary, body
@@ -31,7 +31,8 @@ _BLOCKS = re.compile(r"^<!-- magpie:([a-z]+):start.*?^<!-- magpie:\1:end[^\n]*\n
 _SCHEMA = [
     """CREATE TABLE IF NOT EXISTS notes(
         id INTEGER PRIMARY KEY, rel_path TEXT UNIQUE, title TEXT, source TEXT, source_key TEXT,
-        kind TEXT, ingested TEXT, summary TEXT, baseline TEXT, size INTEGER, mtime_ns INTEGER)""",
+        kind TEXT, ingested TEXT, summary TEXT, baseline TEXT, size INTEGER, mtime_ns INTEGER,
+        channel TEXT, duration_seconds INTEGER)""",
     "CREATE TABLE IF NOT EXISTS note_topics(note_id INTEGER, topic TEXT)",
     "CREATE INDEX IF NOT EXISTS note_topics_note ON note_topics(note_id)",
     "CREATE TABLE IF NOT EXISTS note_facts(note_id INTEGER, kind TEXT, key TEXT, name TEXT)",
@@ -256,17 +257,18 @@ def _store_note(conn: sqlite3.Connection, kb: Path, rel: str, size: int, mtime_n
     kind = "baseline" if is_base else meta.kind
     row = conn.execute("SELECT id FROM notes WHERE rel_path=?", (rel,)).fetchone()
     values = (meta.title, meta.source, source_key(meta.source), kind, meta.ingested, meta.summary,
-              meta.baseline, size, mtime_ns)
+              meta.baseline, size, mtime_ns, meta.channel, meta.duration_seconds)
     if row:
         nid = row[0]
         conn.execute("UPDATE notes SET title=?, source=?, source_key=?, kind=?, ingested=?, "
-                     "summary=?, baseline=?, size=?, mtime_ns=? WHERE id=?", values + (nid,))
+                     "summary=?, baseline=?, size=?, mtime_ns=?, channel=?, duration_seconds=? WHERE id=?", values + (nid,))
         conn.execute("DELETE FROM note_topics WHERE note_id=?", (nid,))
         conn.execute("DELETE FROM note_facts WHERE note_id=?", (nid,))
         conn.execute("DELETE FROM notes_fts WHERE rowid=?", (nid,))
     else:
         cur = conn.execute("INSERT INTO notes(title, source, source_key, kind, ingested, summary, "
-                           "baseline, size, mtime_ns, rel_path) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           "baseline, size, mtime_ns, channel, duration_seconds, rel_path) "
+                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                            values + (rel,))
         nid = cur.lastrowid
     for topic in meta.topics:
@@ -407,23 +409,46 @@ def loose_prefix(word: str) -> str:
     return word if len(word) < 5 else word[:-2]
 
 
+def filter_values(filters, key: str) -> List[str]:
+    """The values asked for under one filter: a string is one value, a list is several."""
+    raw = (filters or {}).get(key)
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: List[str] = []
+    for v in raw:
+        if isinstance(v, str) and v and v not in out:
+            out.append(v)
+    return out
+
+
+def _marks(n: int) -> str:
+    return ",".join("?" * n)
+
+
 def _where(filters: Dict[str, Any]) -> Tuple[str, List[Any]]:
     sql: List[str] = []
     args: List[Any] = []
     f = filters or {}
-    if f.get("topic"):
-        sql.append("n.id IN (SELECT note_id FROM note_topics WHERE topic=?)")
-        args.append(f["topic"])
-    if f.get("kind"):
-        sql.append("n.kind=?")
-        args.append(f["kind"])
+    topics = filter_values(f, "topic")
+    if topics:
+        sql.append("n.id IN (SELECT note_id FROM note_topics WHERE topic IN (%s))" % _marks(len(topics)))
+        args += topics
+    kinds = filter_values(f, "kind")
+    if kinds:
+        sql.append("n.kind IN (%s)" % _marks(len(kinds)))
+        args += kinds
     for flag, kind in (("vendor", "vendor"), ("model", "model"), ("tool", "tool"), ("tag", "tag")):
-        if f.get(flag):
-            sql.append("n.id IN (SELECT note_id FROM note_facts WHERE kind=? AND key=?)")
-            args += [kind, entities.entity_key(f[flag])]
-    if f.get("baseline"):
-        sql.append("n.baseline=?")
-        args.append(f["baseline"])
+        values = filter_values(f, flag)
+        if values:
+            sql.append("n.id IN (SELECT note_id FROM note_facts WHERE kind=? AND key IN (%s))"
+                       % _marks(len(values)))
+            args += [kind] + [entities.entity_key(v) for v in values]
+    baselines = filter_values(f, "baseline")
+    if baselines:
+        sql.append("n.baseline IN (%s)" % _marks(len(baselines)))
+        args += baselines
     if f.get("since"):
         sql.append("n.ingested>=?")
         args.append(f["since"])
@@ -494,6 +519,15 @@ def topics_of(conn: sqlite3.Connection, rel_path: str) -> List[str]:
     return sorted((r[0] for r in rows), key=lambda t: order.get(t, 99))
 
 
+def note_extras(conn: sqlite3.Connection, rel_path: str) -> Tuple[str, str, str, int]:
+    """(summary, source, channel, duration_seconds) of one note; empty when it is not indexed."""
+    row = conn.execute("SELECT summary, source, channel, duration_seconds FROM notes "
+                       "WHERE rel_path=?", (rel_path,)).fetchone()
+    if not row:
+        return "", "", "", 0
+    return row[0] or "", row[1] or "", row[2] or "", int(row[3] or 0)
+
+
 def all_metas(conn: sqlite3.Connection, with_baseline: bool = False) -> List[kb_index.NoteMeta]:
     """Every note as step 04's NoteMeta, read from the index."""
     facts: Dict[int, Dict[str, List[str]]] = {}
@@ -503,9 +537,9 @@ def all_metas(conn: sqlite3.Connection, with_baseline: bool = False) -> List[kb_
     for nid, topic in conn.execute("SELECT note_id, topic FROM note_topics ORDER BY rowid"):
         topics.setdefault(nid, []).append(topic)
     out = []
-    rows = conn.execute("SELECT id, rel_path, title, source, kind, ingested, summary, baseline "
-                        "FROM notes ORDER BY ingested DESC, rel_path ASC").fetchall()
-    for nid, rel, title, source, kind, ingested, summary, baseline in rows:
+    rows = conn.execute("SELECT id, rel_path, title, source, kind, ingested, summary, baseline, "
+                        "channel, duration_seconds FROM notes ORDER BY ingested DESC, rel_path ASC").fetchall()
+    for nid, rel, title, source, kind, ingested, summary, baseline, channel, secs in rows:
         if kind == "baseline" and not with_baseline:
             continue
         f = facts.get(nid, {})
@@ -513,7 +547,8 @@ def all_metas(conn: sqlite3.Connection, with_baseline: bool = False) -> List[kb_
             title=title, source=source, kind=kind, ingested=ingested,
             topics=topics.get(nid, []), summary=summary, rel_path=rel, warnings=[],
             vendors=f.get("vendor", []), models=f.get("model", []), tools=f.get("tool", []),
-            tags=f.get("tag", []), baseline=baseline))
+            tags=f.get("tag", []), baseline=baseline,
+            channel=channel or "", duration_seconds=int(secs or 0)))
     return out
 
 

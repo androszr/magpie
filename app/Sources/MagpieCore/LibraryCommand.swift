@@ -39,8 +39,10 @@ public enum LibraryArguments {
         ["search"] + filters.arguments() + ["--limit", String(limit), "--json", "--"] + words
     }
 
-    public static func list(filters: LibraryFilters, limit: Int = 200, offset: Int = 0) -> [String] {
-        var a = ["list"] + filters.arguments() + ["--limit", String(limit)]
+    public static func list(filters: LibraryFilters, sort: LibrarySort = .newest, limit: Int = 200, offset: Int = 0) -> [String] {
+        var a = ["list"] + filters.arguments()
+        if sort != .newest { a += ["--sort", sort.rawValue] }
+        a += ["--limit", String(limit)]
         if offset > 0 { a += ["--offset", String(offset)] }
         return a + ["--json"]
     }

@@ -50,7 +50,7 @@ final class LibraryStoreTests: XCTestCase {
         runner = LibraryFakeRunner(); opener = LibraryFakeOpener(); events = LibraryEvents(); web = []
     }
 
-    private func makeStore(kbExists: Bool = true) -> LibraryStore {
+    private func makeStore(kbExists: Bool = true, defaults: UserDefaults? = nil) -> LibraryStore {
         let events = self.events
         return LibraryStore(
             runner: runner, opener: opener, kbDir: "/kb",
@@ -59,7 +59,8 @@ final class LibraryStoreTests: XCTestCase {
             sleeper: { _ in }, debounceNanos: 0,
             openWeb: { [unowned self] in self.web.append($0) },
             track: { events.add($0, $1) },
-            now: { Date(timeIntervalSince1970: 1_800_000_000) }
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            defaults: defaults
         )
     }
 
@@ -74,6 +75,112 @@ final class LibraryStoreTests: XCTestCase {
             default: return LibraryOutput(stdout: Data(), exitCode: 2)
             }
         }
+    }
+
+    private func freshDefaults() -> UserDefaults {
+        let name = "magpie-tests-\(UUID())"
+        let d = UserDefaults(suiteName: name)!
+        addTeardownBlock { d.removePersistentDomain(forName: name) }
+        return d
+    }
+
+    // MARK: sorting and several values
+
+    func testSortPassesFlagAndOmitsNewest() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--limit", "200", "--json"])
+        store.setSort(.longest); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--sort", "longest", "--limit", "200", "--json"])
+        store.setSort(.newest); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--limit", "200", "--json"])
+    }
+
+    func testSortPersistsAcrossStores() async {
+        routeDefault()
+        let d = freshDefaults()
+        let first = makeStore(defaults: d)
+        first.setSort(.title)
+        let second = makeStore(defaults: d)
+        XCTAssertEqual(second.sort, .title)
+    }
+
+    func testUnknownSavedSortIsNewest() {
+        let d = freshDefaults()
+        d.set("sideways", forKey: "librarySort")
+        let store = makeStore(defaults: d)
+        XCTAssertEqual(store.sort, .newest)
+        XCTAssertEqual(d.string(forKey: "librarySort"), "sideways")
+    }
+
+    func testSortIgnoredWhileSearching() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.setSort(.oldest); await store.waitForListing()
+        XCTAssertTrue(store.sortApplies)
+        store.query = "agents"; await store.waitForListing()
+        XCTAssertFalse(store.sortApplies)
+        XCTAssertEqual(runner.calls(starting: "search").last, ["search", "--limit", "50", "--json", "--", "agents"])
+    }
+
+    func testLoadMoreKeepsSort() async {
+        runner.handler = { args in
+            if args.first == "list" {
+                let more = args.contains("--offset")
+                return LibraryOutput(stdout: Data(#"{"backend":"fts","total":2,"results":[{"title":"\#(more ? "B" : "A")","path":"/kb/notes/\#(more ? "b" : "a").md"}]}"#.utf8), exitCode: 0)
+            }
+            return fixtureOutput("library-facets.json")
+        }
+        let store = makeStore()
+        store.setSort(.title); await store.waitForListing()
+        store.loadMore(); await store.waitForListing()
+        let page2 = runner.calls(starting: "list").last!
+        XCTAssertTrue(page2.contains("--offset"))
+        XCTAssertEqual(Array(page2.prefix(3)), ["list", "--sort", "title"])
+    }
+
+    func testToggleTwoValuesSendsBothFlags() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.toggleFilter("tag", "a"); await store.waitForListing()
+        store.toggleFilter("tag", "b"); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--tag", "a", "--tag", "b", "--limit", "200", "--json"])
+        store.toggleFilter("tag", "a"); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--tag", "b", "--limit", "200", "--json"])
+    }
+
+    func testLegacySavedFilterLoads() async {
+        routeDefault()
+        let d = freshDefaults()
+        d.set(Data(#"{"vendor":"Anthropic"}"#.utf8), forKey: "libraryFilters")
+        let store = makeStore(defaults: d)
+        store.windowOpened(); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").first, ["list", "--vendor", "Anthropic", "--limit", "200", "--json"])
+    }
+
+    func testFilterEventCountsValues() async {
+        routeDefault()
+        let store = makeStore()
+        store.toggleFilter("tag", "secret one"); store.toggleFilter("tag", "secret two")
+        let e = events.all.filter { $0.0 == "library_filter_used" }
+        XCTAssertEqual(e.last?.1["values_in_facet"], .int(2))
+        XCTAssertEqual(e.last?.1["facet"], .string("tag"))
+        XCTAssertFalse(e.contains { $0.1.values.contains(.string("secret one")) })
+    }
+
+    func testSortedAndExpandedEvents() {
+        let store = makeStore()
+        store.setSort(.longest)
+        store.toggleExpanded("tag", hiddenCount: 22)
+        store.toggleExpanded("tag", hiddenCount: 22)
+        XCTAssertEqual(events.all.filter { $0.0 == "library_sorted" }.map { $0.1["sort"] }, [.string("longest")])
+        let ex = events.all.filter { $0.0 == "library_facet_expanded" }
+        XCTAssertEqual(ex.count, 1)
+        XCTAssertEqual(ex.first?.1["hidden_count"], .int(22))
+        XCTAssertFalse(store.expandedFacets.contains("tag"))
     }
 
     // MARK: listing
@@ -288,10 +395,10 @@ final class LibraryStoreTests: XCTestCase {
         store.handleLink("second.md"); await store.waitForSelection()
         XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
         store.handleLink("../topics/agents.md"); await store.waitForListing()
-        XCTAssertEqual(store.filters.topic, "agents")
+        XCTAssertEqual(store.filters.topic, ["agents"])
         XCTAssertEqual(store.tab, .browse)
         store.handleLink("../entities/vendor-anthropic.md"); await store.waitForListing()
-        XCTAssertEqual(store.filters.vendor, "Anthropic")
+        XCTAssertEqual(store.filters.vendor, ["Anthropic"])
         store.handleLink("../baseline.md"); await store.waitForSelection()
         XCTAssertEqual(store.selectedPath, "/kb/baseline.md")
         store.handleLink("https://example.com/p")

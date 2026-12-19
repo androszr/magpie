@@ -17,11 +17,13 @@ struct LibrarySidebar: View {
             ForEach(sections, id: \.facet) { section in
                 let items = library.facets.facets(for: section.facet)
                 if !items.isEmpty {
+                    let expanded = library.expandedFacets.contains(section.facet)
+                    let slice = FacetVisibility.slice(items, selected: library.filters[section.facet], expanded: expanded)
                     Section(section.title) {
-                        ForEach(items) { item in
-                            let on = library.filters[section.facet] == item.value
+                        ForEach(slice.shown) { item in
+                            let on = library.filters.contains(section.facet, item.value)
                             Button {
-                                library.setFilter(section.facet, on ? nil : item.value)
+                                library.toggleFilter(section.facet, item.value)
                             } label: {
                                 HStack {
                                     Image(systemName: on ? "checkmark.square.fill" : "square")
@@ -33,6 +35,15 @@ struct LibrarySidebar: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                        }
+                        if slice.hiddenCount > 0 {
+                            Button("Show \(slice.hiddenCount) more") {
+                                library.toggleExpanded(section.facet, hiddenCount: slice.hiddenCount)
+                            }
+                            .buttonStyle(.link)
+                        } else if expanded && items.count > FacetVisibility.defaultLimit {
+                            Button("Show fewer") { library.toggleExpanded(section.facet) }
+                                .buttonStyle(.link)
                         }
                     }
                 }

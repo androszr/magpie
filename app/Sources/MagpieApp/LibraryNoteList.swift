@@ -17,6 +17,20 @@ struct LibraryNoteList: View {
             }
             .padding(8)
             Divider()
+            HStack {
+                Picker("Sort", selection: Binding(get: { library.sort }, set: { library.setSort($0) })) {
+                    ForEach(LibrarySort.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+                .disabled(!library.sortApplies)
+                if !library.sortApplies {
+                    Text("Best match first while searching").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            Divider()
             if let note = library.simpleSearchNote {
                 Text(note).font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
             }
@@ -40,11 +54,20 @@ struct LibraryNoteList: View {
                 if let row = library.rows.first(where: { $0.path == path }) { library.select(row) }
             })) {
                 ForEach(library.rows) { row in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.displayTitle).font(.headline).lineLimit(2)
-                        if !row.summary.isEmpty { Text(row.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-                        Text([row.ingested, row.kind].filter { !$0.isEmpty }.joined(separator: "  "))
-                            .font(.caption).foregroundStyle(.tertiary)
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: row.symbolName)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+                            .accessibilityLabel(row.kindLabel)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.displayTitle).font(.headline).lineLimit(2)
+                            Text(row.subtitle).font(.subheadline)
+                                .foregroundStyle(row.hasSummary ? .secondary : .tertiary)
+                                .italic(!row.hasSummary).lineLimit(2)
+                            if !row.detailLine.isEmpty {
+                                Text(row.detailLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                            }
+                        }
                     }
                     .padding(.vertical, 2)
                     .tag(row.path)

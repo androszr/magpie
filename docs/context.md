@@ -169,7 +169,8 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   `fts|scan`, `MAGPIE_FORCE_SCAN=1`). `magpie.related` scores shared facts; `kb_index.rebuild`
   writes `entities/` pages, `entities.md` and a `magpie:related` block per note, and warns
   `search_index_not_updated` when the index is unusable. Commands: `search` (filters), `related`,
-  `list`, `facets`, `reindex --full`.
+  `list`, `facets`, `reindex --full`. Schema 2 carries each note's channel and duration; an
+  index of another version is replaced and rebuilt from the notes.
 - Ask and digest (plan `goals/2026-12-19-kb-upscale/plans/13-ask.md`, 2026-12-19): `magpie ask`
   and `magpie digest` (`magpie.ask`) pick notes and passages with step 12's index (plain code, the scan
   as fallback), number them, and send one prompt to the Mac's Claude with no tools, no folder and an
@@ -237,8 +238,13 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   only the latest generation lands; a question runs only on Return, one at a time. No web view:
   `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
-  reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
-  local only, never a query, question, title or path.
+  reads note files itself (at most 2 MB). Models decode tolerantly. Rows show a video or article
+  icon, a video's length and channel (an article's site) and a stand-in line when there is no
+  summary; each filter section shows its 8 most common values with a "Show N more" button; several
+  values of one filter can be ticked (any matches, filters narrow together; saved as a plain string
+  when one, an array when several); a sort menu (newest, oldest, longest, title) is remembered in
+  `librarySort`. `library_*` events (`library_sorted`, `library_facet_expanded` among them), local
+  only, never a query, question, title, channel or path.
 
 The contract is `docs/pipeline-contract.md`.
 
