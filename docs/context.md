@@ -216,6 +216,18 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   video files can be dropped, `input_dropped`), a running job drawn as `StageCard` with
   the steps from `MagpieCore.stageSteps` (video: Fetch, Transcribe, Frames, Understand,
   File; article: Fetch, Read, Understand, File), and a footer of capsule buttons.
+  Library window (plan `goals/2026-12-19-kb-upscale/plans/14-library-window.md`, 2026-12-19,
+  slug `library-window`): `Window("Magpie Library", id: "library")`, opened from the popover's
+  "Library..." chip (⌘L; the old Library chip is now "Folder", ⌘K). `LibraryStore` (MagpieCore, no
+  AppKit) drives three columns (filters, notes, note + related) and an Ask tab entirely through
+  `bin/magpie search|list|facets|related|ask|digest --json`, run by `ProcessLibraryRunner` in
+  its own process group (`posix_spawn`, cancelling the task stops the child and Claude with it;
+  15 s for quick commands, 330 s for ask and digest). Search runs 250 ms after typing stops and
+  only the latest generation lands; a question runs only on Return, one at a time. No web view:
+  `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
+  http(s) out to the browser and relative links that stay inside the knowledge base. The window
+  reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
+  local only, never a query, question, title or path.
 
 The contract is `docs/pipeline-contract.md`.
 
@@ -284,6 +296,7 @@ the domain reviewers and the audit skill exist:
 - Real tool versions (yt-dlp against YouTube) and YouTube refusing a download.
 - MacWhisper's model list changing.
 - The real knowledge-base folder written by an older build.
+- The Library window on a real screen (it comes forward, lays out readably, feels responsive).
 - The menu-bar icon on a real screen, and the bare `PATH` a Finder-launched app
   gets (`swift test` and `swift run` inherit the terminal's).
 

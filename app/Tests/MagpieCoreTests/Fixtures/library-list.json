@@ -1,0 +1,4 @@
+{"backend": "fts", "total": 2, "results": [
+ {"title": "Agents at work", "path": "/kb/notes/agents.md", "ingested": "2026-12-01", "kind": "article", "summary": "Agents plan and act.", "topics": ["agents"], "vendors": ["Anthropic"], "models": ["Claude"], "tools": [], "tags": ["agents"], "baseline": "extends"},
+ {"title": "Second", "path": "/kb/notes/second.md", "ingested": "2026-11-20", "kind": "video", "summary": "A talk.", "topics": [], "vendors": [], "models": [], "tools": [], "tags": [], "baseline": ""}
+]}

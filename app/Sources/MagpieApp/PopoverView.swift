@@ -177,7 +177,9 @@ struct PopoverView: View {
             }
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
             HStack(spacing: 6) {
-                GlassChipButton(icon: "books.vertical", title: "Library", help: "Open knowledge base (\u{2318}K)") {
+                GlassChipButton(icon: "books.vertical", title: "Library…", help: "Library (\u{2318}L)") { show("library") }
+                    .keyboardShortcut("l", modifiers: .command)
+                GlassChipButton(icon: "folder", title: "Folder", help: "Open knowledge base (\u{2318}K)") {
                     noKnowledgeBase = !store.openKnowledgeBase()
                 }
                 .keyboardShortcut("k", modifiers: .command)

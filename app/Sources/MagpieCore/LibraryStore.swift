@@ -1,0 +1,531 @@
+import Foundation
+
+public enum LibraryTab: String, Equatable { case browse, ask }
+
+public enum ListState: Equatable {
+    case idle
+    case loading
+    case loaded
+    case empty
+    case noKnowledgeBase
+    case failed(String)
+}
+
+public enum AskState: Equatable {
+    case idle
+    case asking(startedAt: Date)
+    case answered(AnswerResponse)
+    case failed(String)
+}
+
+public enum LibraryText {
+    public static let noKnowledgeBase = "Nothing filed yet. Paste a link in the menu-bar box."
+    public static let pipelineMissing = "Magpie's command was not found. Open Doctor."
+    public static let noMatches = "No notes match."
+    public static let noRelated = "No related notes yet"
+    public static let simpleSearch = "Simple search in use."
+    public static let listFailed = "The library could not be read. Try again."
+    public static let tooLong = "That question is too long. Keep it under 2,000 characters."
+
+    public static func askFailure(reason: String?, notCovered: [String]) -> String {
+        switch reason ?? "" {
+        case "nothing_retrieved":
+            return "Nothing in the knowledge base matches this question."
+        case "nothing_cited":
+            return (["The notes do not answer this."] + notCovered).joined(separator: "\n")
+        case "claude_failed":
+            return "The Mac's Claude program could not be reached. Open Doctor."
+        default:
+            return "Something went wrong. Try again."
+        }
+    }
+}
+
+/// The Library window's seam: everything it shows and does, with no AppKit. Every effect goes
+/// through an injected seam; commands run off the main actor and only the latest reply lands.
+@MainActor
+public final class LibraryStore: ObservableObject {
+    @Published public var query = "" { didSet { if query != oldValue { scheduleListing() } } }
+    @Published public private(set) var filters = LibraryFilters()
+    @Published public private(set) var rows: [NoteRow] = []
+    @Published public private(set) var total = 0
+    @Published public private(set) var listState: ListState = .idle
+    @Published public private(set) var loadingMore = false
+    @Published public private(set) var backend = "fts"
+    @Published public private(set) var facets = FacetsResponse()
+    @Published public var tab: LibraryTab = .browse
+
+    @Published public private(set) var selectedPath: String?
+    @Published public private(set) var documentBlocks: [NoteBlock] = []
+    @Published public private(set) var documentMessage: String?
+    @Published public private(set) var documentTitle = ""
+    @Published public private(set) var sourceLink: URL?
+    @Published public private(set) var related: [RelatedRow] = []
+    @Published public private(set) var relatedMessage: String?
+    @Published public private(set) var canGoBack = false
+
+    @Published public var question = ""
+    @Published public var saveAnswer = false
+    @Published public private(set) var askState: AskState = .idle
+
+    public private(set) var kbDir: String
+
+    private let runner: LibraryCommandRunning
+    private let opener: NoteOpening
+    private let readFile: (String) -> String?
+    private let directoryExists: (String) -> Bool
+    private let sleeper: (UInt64) async throws -> Void
+    private let openWeb: (URL) -> Void
+    private let track: (String, [String: AnalyticsValue]) -> Void
+    private let now: () -> Date
+    private let defaults: UserDefaults?
+    private let debounceNanos: UInt64
+
+    private var history: [String] = []
+    private var listingGeneration = 0
+    private var listingTask: Task<Void, Never>?
+    private var selectionGeneration = 0
+    private var selectionTask: Task<Void, Never>?
+    private var facetsTask: Task<Void, Never>?
+    private var askGeneration = 0
+    private var askTask: Task<Void, Never>?
+    private var opened = false
+    private var currentKind = "other"
+
+    nonisolated static let filtersKey = "libraryFilters"
+    nonisolated static let maxDocumentBytes = 2_000_000
+
+    public init(
+        runner: LibraryCommandRunning,
+        opener: NoteOpening,
+        kbDir: String = MagpieSettings.defaultKbDir,
+        readFile: @escaping (String) -> String? = LibraryStore.defaultRead,
+        directoryExists: @escaping (String) -> Bool = LibraryStore.defaultDirectoryExists,
+        sleeper: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
+        debounceNanos: UInt64 = 250_000_000,
+        openWeb: @escaping (URL) -> Void = { _ in },
+        track: @escaping (String, [String: AnalyticsValue]) -> Void = { Analytics.track($0, $1) },
+        now: @escaping () -> Date = Date.init,
+        defaults: UserDefaults? = nil
+    ) {
+        self.runner = runner
+        self.opener = opener
+        self.kbDir = kbDir
+        self.readFile = readFile
+        self.directoryExists = directoryExists
+        self.sleeper = sleeper
+        self.debounceNanos = debounceNanos
+        self.openWeb = openWeb
+        self.track = track
+        self.now = now
+        self.defaults = defaults
+        if let data = defaults?.data(forKey: Self.filtersKey), let saved = try? JSONDecoder().decode(LibraryFilters.self, from: data) {
+            self.filters = saved
+        }
+    }
+
+    nonisolated public static func defaultRead(_ path: String) -> String? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxDocumentBytes + 1), data.count <= maxDocumentBytes else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    nonisolated public static func defaultDirectoryExists(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    // MARK: window life
+
+    /// The window appeared (or the knowledge base setting changed).
+    public func configure(kbDir: String) {
+        self.kbDir = kbDir
+    }
+
+    public func windowOpened() {
+        if !opened {
+            opened = true
+            openedPending = true
+        }
+        reloadFacets()
+        scheduleListing(immediate: true)
+        // A close cancelled the related lookup: ask again so the spinner never hangs.
+        if let path = selectedPath, related.isEmpty, relatedMessage?.isEmpty ?? true { loadRelated(path: path) }
+    }
+
+    /// The app calls this when an ingest finishes: new notes mean new counts and a new list.
+    public func reload() {
+        reloadFacets()
+        scheduleListing(immediate: true)
+    }
+
+    /// Cancels every running command, with its helpers. Used when the app quits.
+    public func shutdown() {
+        listingTask?.cancel(); selectionTask?.cancel(); facetsTask?.cancel(); askTask?.cancel()
+        runner.terminateAllForQuit()
+    }
+
+    /// The window closed: stop what is running (a question included) and forget that it was opened.
+    public func windowClosed() {
+        listingTask?.cancel(); selectionTask?.cancel(); facetsTask?.cancel()
+        listingGeneration += 1; selectionGeneration += 1
+        loadingMore = false
+        if isAsking { stopAsking() }
+        if listState == .loading { listState = .idle }
+        fireOpenedIfPending()   // closed before the counts arrived: report what is known
+        opened = false
+    }
+
+    private var openedPending = false
+    private func fireOpenedIfPending() {
+        guard openedPending else { return }
+        openedPending = false
+        track("library_opened", ["notes_bucket": .string(Self.bucket(facets.notes)), "backend": .string(backend)])
+    }
+
+    static func bucket(_ n: Int) -> String {
+        switch n {
+        case ...0: return "0"
+        case 1...9: return "1-9"
+        case 10...49: return "10-49"
+        case 50...499: return "50-499"
+        default: return "500+"
+        }
+    }
+
+    // MARK: listing
+
+    public func setFilter(_ facet: String, _ value: String?) {
+        var next = filters
+        next[facet] = value
+        guard next != filters else { return }
+        filters = next
+        if let data = try? JSONEncoder().encode(next) { defaults?.set(data, forKey: Self.filtersKey) }
+        if next[facet] != nil { track("library_filter_used", ["facet": .string(facet)]) }
+        scheduleListing()
+    }
+
+    public func clearFilters() {
+        guard !filters.isEmpty else { return }
+        filters = LibraryFilters()
+        if let data = try? JSONEncoder().encode(filters) { defaults?.set(data, forKey: Self.filtersKey) }
+        scheduleListing()
+    }
+
+    private func scheduleListing(immediate: Bool = false) {
+        listingGeneration += 1
+        loadingMore = false
+        let generation = listingGeneration
+        listingTask?.cancel()
+        let pause = debounceNanos
+        listingTask = Task { [weak self] in
+            if !immediate, let self {
+                try? await self.sleeper(pause)
+            }
+            guard !Task.isCancelled, let self, generation == self.listingGeneration else { return }
+            await self.performListing(generation)
+        }
+    }
+
+    /// For tests and callers that must wait for the list.
+    public func waitForListing() async { await listingTask?.value }
+    public func waitForSelection() async { await selectionTask?.value }
+    public func waitForFacets() async { await facetsTask?.value }
+    public func waitForAsk() async { await askTask?.value }
+
+    private func performListing(_ generation: Int) async {
+        guard directoryExists(kbDir) else {
+            rows = []; total = 0; listState = .noKnowledgeBase
+            return
+        }
+        listState = .loading
+        let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let searching = !words.isEmpty
+        let arguments = searching
+            ? LibraryArguments.search(words: words, filters: filters)
+            : LibraryArguments.list(filters: filters)
+        do {
+            let out = try await runner.run(arguments)
+            guard generation == listingGeneration else { return }
+            if searching {
+                guard out.exitCode <= 1, let reply = LibraryJSON.decode(SearchResponse.self, from: out.stdout) else {
+                    return failList(nil)
+                }
+                backend = reply.backend
+                apply(rows: reply.results.map(NoteRow.init), total: reply.results.count)
+            } else {
+                guard out.exitCode <= 1, let reply = LibraryJSON.decode(ListResponse.self, from: out.stdout) else {
+                    return failList(nil)
+                }
+                backend = reply.backend
+                apply(rows: reply.results.map(NoteRow.init), total: reply.total)
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == listingGeneration else { return }
+            failList(error)
+        }
+    }
+
+    /// The list shows the newest 200; more of the library is a press away, never silently cut.
+    public var canLoadMore: Bool { listState == .loaded && rows.count < total }
+
+    /// The next page of the plain list (searches return everything they found at once).
+    public func loadMore() {
+        guard canLoadMore, !loadingMore else { return }
+        let generation = listingGeneration
+        let arguments = LibraryArguments.list(filters: filters, offset: rows.count)
+        loadingMore = true
+        listingTask = Task { [weak self] in
+            guard let self else { return }
+            let out = try? await self.runner.run(arguments)
+            guard generation == self.listingGeneration else { return }
+            self.loadingMore = false
+            guard let out, out.exitCode <= 1, let reply = LibraryJSON.decode(ListResponse.self, from: out.stdout) else { return }
+            let known = Set(self.rows.map(\.path))
+            self.rows += reply.results.map(NoteRow.init).filter { !known.contains($0.path) }
+            self.total = reply.total
+        }
+    }
+
+    private func apply(rows newRows: [NoteRow], total newTotal: Int) {
+        rows = newRows
+        total = newTotal
+        listState = newRows.isEmpty ? .empty : .loaded
+    }
+
+    private func failList(_ error: Error?) {
+        rows = []; total = 0
+        if let error = error as? LibraryError, error == .pipelineMissing {
+            listState = .failed(LibraryText.pipelineMissing)
+        } else {
+            listState = .failed(LibraryText.listFailed)
+        }
+    }
+
+    /// The small note shown when the simple search is in use.
+    public var simpleSearchNote: String? { backend == "scan" ? LibraryText.simpleSearch : nil }
+
+    private func reloadFacets(then done: (@MainActor () -> Void)? = nil) {
+        facetsTask?.cancel()
+        facetsTask = Task { [weak self] in
+            guard let self else { return }
+            if let out = try? await self.runner.run(LibraryArguments.facets), out.exitCode <= 1,
+               let reply = LibraryJSON.decode(FacetsResponse.self, from: out.stdout) {
+                self.facets = reply
+                self.backend = reply.backend
+            }
+            // A superseded reload stays silent; the one that replaced it reports.
+            if !Task.isCancelled { self.fireOpenedIfPending(); done?() }
+        }
+    }
+
+    // MARK: reading a note
+
+    /// A row clicked in the list.
+    public func select(_ row: NoteRow) {
+        open(path: row.path, via: query.trimmingCharacters(in: .whitespaces).isEmpty ? "browse" : "search", push: true, kindHint: row.kind)
+    }
+
+    public func openRelated(_ row: RelatedRow) { open(path: row.path, via: "related", push: true) }
+
+    public func openCitation(_ source: AnswerSource) {
+        guard !source.path.isEmpty else { return }
+        tab = .browse
+        open(path: source.path, via: "citation", push: true)
+    }
+
+    public func goBack() {
+        guard let previous = history.popLast() else { return }
+        canGoBack = !history.isEmpty
+        open(path: previous, via: "back", push: false)
+    }
+
+    private func open(path: String, via: String, push: Bool, kindHint: String = "") {
+        if push, let current = selectedPath, current != path {
+            history.append(current)
+            if history.count > 100 { history.removeFirst() }
+        }
+        canGoBack = !history.isEmpty
+        selectedPath = path
+        related = []; relatedMessage = nil
+        documentBlocks = []; documentMessage = nil; sourceLink = nil
+        documentTitle = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+
+        var kind = "other"
+        if let text = readFile(path) {
+            let blocks = NoteDocument.parse(text)
+            let front = NoteDocument.frontMatter(text)
+            documentBlocks = blocks
+            if let h = blocks.first(where: { if case .heading(1, _) = $0 { return true } else { return false } }),
+               case .heading(_, let inlines) = h { documentTitle = NoteDocument.plainText(inlines) }
+            if let source = front["source"], let url = URL(string: source), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                sourceLink = url
+            }
+            kind = Self.classify(path: path, front: front, hint: kindHint)
+        } else {
+            documentMessage = "This note could not be read."
+        }
+        currentKind = kind
+        track("library_note_opened", ["via": .string(via), "kind": .string(kind)])
+
+        loadRelated(path: path)
+    }
+
+    private func loadRelated(path: String) {
+        selectionGeneration += 1
+        let generation = selectionGeneration
+        selectionTask?.cancel()
+        selectionTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let out = try await self.runner.run(LibraryArguments.related(path: path))
+                guard generation == self.selectionGeneration else { return }
+                let reply = out.exitCode <= 1 ? LibraryJSON.decode(RelatedResponse.self, from: out.stdout) : nil
+                if let reply, reply.error == nil, !reply.results.isEmpty {
+                    self.related = Array(reply.results.prefix(8))
+                } else {
+                    self.relatedMessage = LibraryText.noRelated
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == self.selectionGeneration else { return }
+                self.relatedMessage = LibraryText.noRelated
+            }
+        }
+    }
+
+    static func classify(path: String, front: [String: String], hint: String) -> String {
+        if URL(fileURLWithPath: path).lastPathComponent == "baseline.md" { return "baseline" }
+        for candidate in [front["kind"] ?? "", hint] where ["article", "video", "baseline"].contains(candidate) { return candidate }
+        if front["youtube_id"] != nil { return "video" }
+        if front["source"] != nil { return "article" }
+        return "other"
+    }
+
+    // MARK: links
+
+    public func handleLink(_ target: String) {
+        guard let from = selectedPath else {
+            if case .openWeb(let url) = LinkRouter.route(target: target, from: kbDir + "/notes/x.md", kbDir: kbDir) { openWeb(url) }
+            return
+        }
+        apply(LinkRouter.route(target: target, from: from, kbDir: kbDir))
+    }
+
+    public func apply(_ action: LinkAction) {
+        switch action {
+        case .openNote(let p), .openBaseline(let p), .openSideFile(let p):
+            open(path: p, via: "link", push: true)
+        case .filterTopic(let slug):
+            tab = .browse
+            setFilter("topic", slug)
+        case .filterFact(let kind, let slug):
+            guard ["vendor", "model", "tool", "tag"].contains(kind) else { return }
+            tab = .browse
+            let match = facets.facets(for: kind).first { Self.slugify($0.value) == slug }
+            setFilter(kind, match?.value ?? slug.replacingOccurrences(of: "-", with: " "))
+        case .openWeb(let url):
+            openWeb(url)
+        case .ignore:
+            break
+        }
+    }
+
+    static func slugify(_ s: String) -> String {
+        var out = "", lastDash = true
+        for ch in s.lowercased().unicodeScalars {
+            if ch.isASCII, CharacterSet.alphanumerics.contains(ch) { out.unicodeScalars.append(ch); lastDash = false }
+            else if !lastDash { out.append("-"); lastDash = true }
+        }
+        return out.hasSuffix("-") ? String(out.dropLast()) : out
+    }
+
+    /// The note's own file, for "Open in editor".
+    public func openSelectedInEditor() {
+        if let p = selectedPath, p.lowercased().hasSuffix(".md") { opener.open(path: p) }
+    }
+
+    // MARK: asking
+
+    public var isAsking: Bool { if case .asking = askState { return true } else { return false } }
+
+    /// Return in the question box.
+    public func ask() {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isAsking else { return }
+        guard text.count <= 2000 else { askState = .failed(LibraryText.tooLong); return }
+        run(arguments: LibraryArguments.ask(question: text, save: saveAnswer), mode: "ask")
+    }
+
+    public func digest(_ mode: DigestMode) {
+        guard !isAsking else { return }
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-01"
+        run(arguments: LibraryArguments.digest(mode, since: f.string(from: now()), save: saveAnswer), mode: "digest")
+    }
+
+    public func stopAsking() {
+        guard isAsking else { return }
+        askGeneration += 1
+        askTask?.cancel()
+        askState = .idle
+        track("library_asked", ["mode": .string(lastMode), "status": "cancelled", "reason": "none", "sources_cited": 0,
+                                "saved": false, "duration_ms": .int(elapsedMs())])
+    }
+
+    private var lastMode = "ask"
+    private var askStarted = Date()
+    private func elapsedMs() -> Int { max(0, Int(now().timeIntervalSince(askStarted) * 1000)) }
+
+    private func run(arguments: [String], mode: String) {
+        askGeneration += 1
+        let generation = askGeneration
+        lastMode = mode
+        askStarted = now()
+        askState = .asking(startedAt: askStarted)
+        askTask?.cancel()
+        askTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let out = try await self.runner.run(arguments)
+                guard generation == self.askGeneration else { return }
+                self.finish(out, mode: mode)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == self.askGeneration else { return }
+                let missing = (error as? LibraryError) == .pipelineMissing
+                self.askState = .failed(missing ? LibraryText.pipelineMissing : LibraryText.askFailure(reason: nil, notCovered: []))
+                self.track("library_asked", ["mode": .string(mode), "status": "failed", "reason": "invalid_output",
+                                             "sources_cited": 0, "saved": false, "duration_ms": .int(self.elapsedMs())])
+            }
+        }
+    }
+
+    private func finish(_ out: LibraryOutput, mode: String) {
+        guard out.exitCode <= 1, let reply = LibraryJSON.decode(AnswerResponse.self, from: out.stdout) else {
+            askState = .failed(LibraryText.askFailure(reason: nil, notCovered: []))
+            track("library_asked", ["mode": .string(mode), "status": "failed", "reason": "invalid_output", "sources_cited": 0,
+                                    "saved": false, "duration_ms": .int(elapsedMs())])
+            return
+        }
+        let ok = reply.status == "ok" && out.exitCode == 0
+        var reason = "none"
+        if ok {
+            askState = .answered(reply)
+        } else {
+            let known = ["nothing_retrieved", "claude_failed", "invalid_output", "nothing_cited"]
+            reason = known.contains(reply.error ?? "") ? reply.error! : "invalid_output"
+            askState = .failed(LibraryText.askFailure(reason: reply.error, notCovered: reply.notCovered))
+        }
+        track("library_asked", ["mode": .string(mode), "status": .string(ok ? "ok" : "failed"), "reason": .string(reason),
+                                "sources_cited": .int(ok ? reply.citedCount : 0), "saved": .bool(ok && reply.savedPath != nil),
+                                "duration_ms": .int(elapsedMs())])
+    }
+}
