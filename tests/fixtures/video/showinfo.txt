@@ -1,0 +1,8 @@
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+Stream mapping:
+  Stream #0:0 -> #0:0 (h264 (native) -> mjpeg (native))
+[Parsed_showinfo_2 @ 0x600000a04000] n:   0 pts:      0 pts_time:0       duration:   1024 fmt:yuvj420p
+[Parsed_showinfo_2 @ 0x600000a04000] n:   1 pts: 153600 pts_time:12.5    duration:   1024 fmt:yuvj420p
+[Parsed_showinfo_2 @ 0x600000a04000] n:   2 pts: 380928 pts_time:31.0625 duration:   1024 fmt:yuvj420p
+[Parsed_showinfo_2 @ 0x600000a04000] n:   3 pts: 751616 pts_time:61.25   duration:   1024 fmt:yuvj420p
+frame=    4 fps=2.1 q=-0.0 Lsize=N/A time=00:01:02.00 speed=1.5x

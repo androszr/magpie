@@ -46,7 +46,9 @@ class SubprocessClaude:
             # no built-in tools, no MCP servers from user config, nobody to answer a prompt
             argv += ["--tools", "", "--strict-mcp-config", "--permission-prompts", "none"]
         else:
-            argv += ["--allowed-tools", "Read"]
+            # Read only, and only inside the working folder and --add-dir folders: no bare
+            # allow rule (it would open every file on the Mac), no user MCP servers.
+            argv += ["--tools", "Read", "--strict-mcp-config", "--permission-prompts", "none"]
         for d in add_dirs:
             argv += ["--add-dir", str(d)]
         return argv

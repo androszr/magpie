@@ -1,0 +1,242 @@
+"""Video ingest from a file on this Mac: transcript, key frames, one note.
+
+probe -> transcribing -> cutting_frames -> understanding -> filing. ffmpeg and
+MacWhisper's `mw` do the transcribing and frame-cutting; Claude only
+understands, with permission to Read the key-frame pictures and nothing else.
+Nothing leaves the Mac except what the Mac's own Claude CLI sends.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+import time
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+
+from magpie import frames as frames_mod
+from magpie import kb, toolpath, tools, transcribe as tr, understand as understand_mod
+from magpie.analytics import track
+from magpie.claude import SubprocessClaude
+from magpie.progress import Result
+from magpie.settings import DEFAULTS
+
+KIND = "video"
+ONE_PASS_CHARS = 60_000
+CHUNK_CHARS = 40_000
+MAX_CHUNKS = 8
+
+WARNING_WORDS = {
+    "no_audio": "the video has no spoken words to transcribe",
+    "no_speech": "no speech was found in the sound",
+    "transcript_from_captions": "the words come from the video's own captions, not from transcribing",
+    "transcript_truncated": "the talk was long: only the first %d pieces were read" % MAX_CHUNKS,
+    "visual_note_unknown_frame": "Claude cited a picture that was not offered; that line was dropped",
+    "no_visual_notes": "Claude gave no usable description of the pictures",
+}
+
+
+class VideoError(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def ingest_source(source: str, kb_dir, role: str, emitter, settings) -> Result:
+    """The registry entry for kind "video": a file on this Mac. Links wait for step 07."""
+    path = Path(os.path.expanduser(str(source)))
+    if not path.is_file():
+        return Result("failed", kind=KIND, error="not_implemented")
+    return ingest_video(str(path), kb_dir=kb_dir, settings=settings, role=role, progress=emitter)
+
+
+def _captions_segments(captions) -> List[tr.Segment]:
+    if not captions:
+        return []
+    if isinstance(captions, str):
+        segs = tr.parse_srt(captions)
+        if segs:
+            return segs
+        text = " ".join(captions.split())
+        return [tr.Segment(0.0, 0.0, text)] if text else []
+    return [s if isinstance(s, tr.Segment) else tr.Segment(*s) for s in captions]
+
+
+def _context(segments: Sequence[tr.Segment], claude, description: Optional[str], emitter):
+    """(context text, chunk count, warnings): the whole transcript, or points piece by piece."""
+    warnings: List[str] = []
+    rendered = tr.render_transcript(list(segments))
+    extra = ""
+    if description:
+        extra = "Video description (from the uploader):\n%s\n\n" % description.strip()[:5000]
+    if len(rendered) <= ONE_PASS_CHARS:
+        return extra + ("Transcript:\n" + rendered if rendered else "Transcript: none"), (1 if rendered else 0), warnings
+    chunks = tr.chunk_segments(list(segments), CHUNK_CHARS)
+    if len(chunks) > MAX_CHUNKS:
+        chunks = chunks[:MAX_CHUNKS]
+        warnings.append("transcript_truncated")
+    lines = []
+    for i, chunk in enumerate(chunks, 1):
+        emitter.progress("understanding", "reading piece %d of %d of the talk" % (i, len(chunks)))
+        for t, text in understand_mod.summarise_chunk(tr.render_transcript(chunk), claude=claude):
+            lines.append("[%s] %s" % (t, text) if t else text)
+    return (extra + "The talk was long, so these are points summarised piece by piece, in order:\n"
+            + "\n".join(lines)), len(chunks), warnings
+
+
+def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = None,
+                 metadata: Optional[Dict[str, Any]] = None, captions: Union[None, str, list] = None,
+                 description: Optional[str] = None, role: str = "note", progress=None,
+                 runner: Optional[Callable] = None, claude=None, locate: Optional[Callable] = None,
+                 today: Optional[date] = None) -> Result:
+    started = time.time()
+    metadata = metadata or {}
+    runner = runner or tools.quiet_runner
+    locate = locate or toolpath.find_tool
+    warnings: List[str] = []
+    stage = "transcribing"
+
+    class _Quiet:
+        def progress(self, *a, **k):
+            return None
+    emitter = progress or _Quiet()
+
+    def fail(reason: str) -> Result:
+        track("video_ingest_failed", {"reason": reason, "stage": stage})
+        return Result("failed", kind=KIND, error=reason, warnings=warnings)
+
+    if role == "baseline":
+        return Result("failed", kind=KIND, error="not_implemented")
+    video = os.path.abspath(os.path.expanduser(str(video_path)))
+    if not os.path.isfile(video):
+        return fail("not_found")
+    ffmpeg, ffprobe = locate("ffmpeg"), locate("ffprobe")
+    if not ffmpeg or not ffprobe:
+        return fail("tool_missing")
+    model = (settings or {}).get("transcribe_model") or DEFAULTS["transcribe_model"]
+    try:
+        # Before any sound is touched: a cloud engine would send the voice away.
+        tr.check_local_model(model)
+    except tr.TranscribeError as e:
+        return fail(e.reason)
+    if claude is None:
+        claude = SubprocessClaude(executable=locate("claude") or "claude")
+
+    work = tempfile.mkdtemp(prefix="magpie-video-")
+    try:
+        # -- transcribing
+        emitter.progress("transcribing", "listening to the video")
+        try:
+            info = frames_mod.probe(video, ffprobe=ffprobe, runner=runner)
+        except frames_mod.FramesError as e:
+            return fail(e.reason)
+        if not info.has_video:
+            return fail("unsupported_content")
+        segments: List[tr.Segment] = []
+        source_of = "none"
+        fallback = _captions_segments(captions)
+        if info.has_audio:
+            mw = locate("mw")
+            try:
+                if not mw:
+                    raise tr.TranscribeError("tool_missing")
+                wav = os.path.join(work, "audio.wav")
+                tr.extract_audio(video, wav, ffmpeg=ffmpeg, runner=runner)
+                segments = tr.run_mw(wav, model, os.path.join(work, "transcript.srt"),
+                                     mw=mw, runner=runner)
+                source_of = "mw"
+                if not segments:
+                    warnings.append("no_speech")
+            except tr.TranscribeError as e:
+                if e.reason == "transcribe_model_not_local":
+                    return fail(e.reason)
+                if not fallback:
+                    return fail(e.reason)
+        else:
+            if not fallback:
+                warnings.append("no_audio")
+        if source_of != "mw" and fallback:
+            segments, source_of = fallback, "captions"
+            warnings.append("transcript_from_captions")
+
+        # -- cutting_frames
+        stage = "cutting_frames"
+        emitter.progress("cutting_frames", "picking out the key frames")
+        frames_dir = os.path.join(work, "frames")
+        try:
+            frame_list = frames_mod.cut_frames(video, frames_dir, ffmpeg=ffmpeg, runner=runner)
+        except frames_mod.FramesError as e:
+            return fail(e.reason)
+        times = {f.name: f.t for f in frame_list}
+
+        # -- understanding
+        stage = "understanding"
+        emitter.progress("understanding", "reading the words and looking at %d frames" % len(frame_list))
+        meta = {"title": metadata.get("title") or Path(video).stem,
+                "channel": metadata.get("channel"), "published": metadata.get("published"),
+                "duration": tr.fmt_time(info.duration) if info.duration else None}
+        try:
+            context, chunk_count, more = _context(segments, claude, description, emitter)
+            warnings.extend(more)
+            u = understand_mod.understand_video(
+                context, meta, [(f.name, tr.fmt_time(f.t)) for f in frame_list], frames_dir,
+                claude=claude)
+        except understand_mod.UnderstandError as e:
+            return fail(e.reason)
+        warnings.extend(w for w in u.warnings if w not in warnings)
+
+        # -- filing
+        stage = "filing"
+        emitter.progress("filing", "writing the note")
+        hours = info.duration >= 3600
+        observations = [(tr.fmt_time(times[f], hours), f, text) for f, text in u.visual_notes]
+        cited = frames_mod.pick_thumbnails([f for f, _ in u.visual_notes])
+        thumb_dir = os.path.join(work, "thumbs")
+        made = frames_mod.make_thumbnails(cited, frames_dir, thumb_dir, ffmpeg=ffmpeg, runner=runner)
+        duration_text = ""
+        if info.duration:
+            duration_text = tr.fmt_time(info.duration, hours)
+        elif metadata.get("duration"):
+            duration_text = str(metadata["duration"])
+        block = kb.VideoBlock(
+            duration=duration_text, observations=observations,
+            thumbs={n: os.path.join(thumb_dir, n) for n in made},
+            transcript=tr.render_transcript(segments) if segments else None)
+        source = str(metadata.get("source") or "file://" + video)
+        details = ["Source: %s" % source]
+        if metadata.get("channel"):
+            details.append("Channel: %s" % metadata["channel"])
+        if metadata.get("published"):
+            details.append("Published: %s" % metadata["published"])
+        if duration_text:
+            details.append("Duration: %s" % duration_text)
+        details.append("Looked at %d key frames, %d described" % (len(frame_list), len(observations)))
+        details.append("Words from: %s" % {"mw": "local transcription", "captions": "the video's captions",
+                                           "none": "nothing (no spoken words found)"}[source_of])
+        if chunk_count > 1:
+            details.append("Long talk read in %d pieces" % chunk_count)
+        for w in warnings:
+            if w in WARNING_WORDS:
+                details.append("Note: %s" % WARNING_WORDS[w])
+        try:
+            note = kb.Note(title=u.title, source=source, kind=KIND,
+                           ingested=today or date.today(), topics=u.topics, summary=u.summary,
+                           why_it_matters=u.why_it_matters, key_points=u.key_points,
+                           source_details=details, video=block)
+            path = kb.write_note(kb_dir, note)
+        except (OSError, ValueError):
+            return fail("kb_write_failed")
+    except Exception:
+        track("video_ingest_failed", {"reason": "internal", "stage": stage})
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    emitter.progress("done", str(path))
+    track("video_ingested", {
+        "duration_s": int(round(info.duration)), "elapsed_ms": int((time.time() - started) * 1000),
+        "frames_count": len(frame_list), "visual_notes_count": len(observations),
+        "thumbnails_count": len(made), "transcript_chunks": chunk_count,
+        "transcript_source": source_of, "truncated": "transcript_truncated" in warnings})
+    return Result("ok", note_path=str(path), title=u.title, kind=KIND, warnings=warnings)

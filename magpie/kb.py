@@ -6,10 +6,11 @@ import os
 import re
 import tempfile
 import unicodedata
+import shutil
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import List
+from typing import Dict, List, Optional, Tuple
 
 from magpie import kb_index
 from magpie.topics import TOPICS as TOPIC_LIST, TOPIC_SLUGS
@@ -36,6 +37,15 @@ def slugify(text: str) -> str:
 
 
 @dataclass
+class VideoBlock:
+    """What a video note adds: timed observations, kept pictures, the full transcript."""
+    duration: str = ""
+    observations: List[Tuple[str, str, str]] = field(default_factory=list)  # (mm:ss, frame, text)
+    thumbs: Dict[str, str] = field(default_factory=dict)  # frame name -> picture file to copy in
+    transcript: Optional[str] = None  # rendered "[mm:ss] text" lines; None when there is none
+
+
+@dataclass
 class Note:
     title: str
     source: str
@@ -46,6 +56,7 @@ class Note:
     why_it_matters: str
     key_points: List[str] = field(default_factory=list)
     source_details: List[str] = field(default_factory=list)
+    video: Optional[VideoBlock] = None
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -69,13 +80,27 @@ def _q(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)
 
 
-def render_note(note: Note) -> str:
-    lines = [
+TRANSCRIPT_SUFFIX = ".transcript.md"
+
+
+def is_transcript(name: str) -> bool:
+    return str(name).endswith(TRANSCRIPT_SUFFIX)
+
+
+def render_note(note: Note, stem: str = "") -> str:
+    v = note.video
+    head = [
         "---",
         "title: %s" % _q(note.title),
         "source: %s" % _q(note.source),
         "kind: %s" % _q(note.kind),
         "ingested: %s" % _q(note.ingested.isoformat()),
+    ]
+    if v is not None and v.duration:
+        head.append("duration: %s" % _q(v.duration))
+    if v is not None and v.transcript is not None:
+        head.append("transcript: %s" % _q(stem + TRANSCRIPT_SUFFIX))
+    lines = head + [
         "topics: [%s]" % ", ".join(_q(t) for t in note.topics),
         "---",
         "",
@@ -93,16 +118,73 @@ def render_note(note: Note) -> str:
         "",
     ]
     lines += ["- %s" % p for p in note.key_points]
+    if v is not None and v.observations:
+        lines += ["", "## What the video shows", ""]
+        for t, frame, text in v.observations:
+            lines.append("- **[%s]** %s" % (t, text))
+            if frame in v.thumbs:
+                lines.append("  ![%s](%s-frames/%s)" % (t, stem, frame))
     lines += ["", "## Source details", ""]
-    lines += ["- %s" % d for d in note.source_details]
+    details = list(note.source_details)
+    if v is not None and v.transcript is not None:
+        details.insert(0, "Transcript: [full transcript](%s%s)" % (stem, TRANSCRIPT_SUFFIX))
+    lines += ["- %s" % d for d in details]
     body = "\n".join(lines) + "\n"
     return kb_index.splice_block(body, kb_index.render_note_topics_block(note.topics),
                                  "topics", note.title)
 
 
+def _write_video_note(kb_dir, note: Note, base: str) -> Path:
+    """A video note: claim a free stem for transcript + note, then copy the pictures."""
+    notes = Path(kb_dir) / "notes"
+    v = note.video
+    for n in range(1, 100):
+        stem = base if n == 1 else "%s-%d" % (base, n)
+        target = notes / (stem + ".md")
+        side = notes / (stem + TRANSCRIPT_SUFFIX)
+        frames = notes / (stem + "-frames")
+        if target.exists() or side.exists() or frames.exists():
+            continue
+        text = render_note(note, stem)
+        made = []
+        made_frames = False
+        try:
+            if v.transcript is not None:
+                with open(str(side), "x", encoding="utf-8") as fh:
+                    fh.write("# Transcript: %s\n\n[Back to the note](%s.md)\n\n%s\n"
+                             % (note.title, stem, v.transcript))
+                made.append(side)
+            if v.thumbs:
+                frames.mkdir()
+                made_frames = True
+                for name, src in v.thumbs.items():
+                    shutil.copyfile(src, str(frames / name))
+            return _write_exclusive(notes, stem, 1, text)
+        except FileExistsError:
+            pass
+        except BaseException:
+            _undo_video(made, frames if made_frames else None)
+            raise
+        _undo_video(made, frames if made_frames else None)
+    raise FileExistsError("no free note name for %s" % base)
+
+
+def _undo_video(files, frames: Optional[Path]) -> None:
+    """Remove only what this run created (a name another run made is never ours)."""
+    for f in files:
+        try:
+            os.unlink(str(f))
+        except OSError:
+            pass
+    if frames is not None:
+        shutil.rmtree(str(frames), ignore_errors=True)
+
+
 def write_note(kb_dir, note: Note) -> Path:
     ensure_layout(kb_dir)
     base = "%s-%s" % (note.ingested.isoformat(), slugify(note.title))
+    if note.video is not None:
+        return _write_video_note(kb_dir, note, base)
     text = render_note(note)
     notes = Path(kb_dir) / "notes"
     # Write the whole note to a private temp file, then link it into place:

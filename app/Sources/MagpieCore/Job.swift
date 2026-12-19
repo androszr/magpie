@@ -61,6 +61,8 @@ public enum FailureReason: Equatable {
             case "extract_failed": return "Failed: the text could not be read from the page"
             case "download_refused": return "Failed: the video download was refused"
             case "transcribe_failed": return "Failed: the voice could not be transcribed"
+            case "transcribe_model_not_local": return "Failed: the transcription setting names an online engine; pick a local model"
+            case "frames_failed": return "Failed: the key frames could not be cut from the video"
             case "claude_failed": return "Failed: Claude could not read it"
             case "invalid_claude_output": return "Failed: Claude's answer could not be read"
             case "kb_write_failed": return "Failed: the note could not be saved"
