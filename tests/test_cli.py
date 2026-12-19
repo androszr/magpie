@@ -103,6 +103,31 @@ class IngestTests(CliBase):
                                  ("result", "failed", "internal"))
                 self.assertIn("ingester returned", err)
 
+    def test_badly_typed_result_fields_still_end_in_a_result_line(self):
+        bad = [Result("ok", note_path=123, kind="article"),
+               Result("ok", note_path="x", title=["t"], kind="article"),
+               Result("ok", note_path="x", kind="podcast"),
+               Result("ok", note_path="x", kind="article", warnings=None),
+               Result("ok", note_path="x", kind="article", warnings=[1])]
+        for r in bad:
+            with self.subTest(result=r):
+                ingest.register("article", lambda *a, r=r: r)
+                code, out, err = run("ingest", "https://example.com/p", "--json")
+                self.assertEqual(code, 1)
+                last = json_lines(out)[-1]
+                self.assertEqual((last["event"], last["status"], last["error"]),
+                                 ("result", "failed", "internal"))
+                self.assertIn("ingester returned", err)
+
+    def test_path_note_path_is_reported_as_text(self):
+        ingest.register("article", lambda *a: Result(
+            "ok", note_path=Path("/kb/notes/n.md"), kind="article"))
+        code, out, _ = run("ingest", "https://example.com/p", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json_lines(out)[-1]["note_path"], "/kb/notes/n.md")
+        code, out, _ = run("ingest", "https://example.com/p")
+        self.assertEqual((code, out), (0, "/kb/notes/n.md\n"))
+
     def test_kb_flag_overrides_settings_and_role_passes_through(self):
         seen = {}
 
