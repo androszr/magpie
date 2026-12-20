@@ -18,8 +18,11 @@ Counted as plain text rather than parsed, so the check is the same whether the
 reference sits in `keychain-access-groups` or a custom Info key. Pass file paths
 as arguments to run the guard against doctored copies — that is how its bite is
 tested.
+
+With no arguments and no `ios/` folder it prints one "skipped" line and exits 0.
 """
 
+import os
 import sys
 
 DEFAULT_FILES = (
@@ -37,6 +40,9 @@ def count(path: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if not argv and not os.path.isdir('ios'):
+        print('keychain-group: skipped (no ios/ app in this tree)')
+        return 0
     files = tuple(argv) if argv else DEFAULT_FILES
     counts = {path: count(path) for path in files}
 

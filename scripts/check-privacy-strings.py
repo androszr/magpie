@@ -22,8 +22,11 @@ App Store review reads it.
 Parsed rather than diffed, so a comment or a reordering is not a failure and a
 real key change is. Pass the two app-plist paths as arguments to run the guard
 against doctored copies — that is how its bite is tested.
+
+With no arguments and no `ios/` folder it prints one "skipped" line and exits 0.
 """
 
+import os
 import plistlib
 import sys
 
@@ -50,6 +53,9 @@ def load(path: str) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    if not argv and not os.path.isdir('ios'):
+        print('privacy-strings: skipped (no ios/ app in this tree)')
+        return 0
     app_plists = tuple(argv) if argv else APP_PLISTS
     if len(app_plists) != 2:
         print('::error::privacy-strings: pass exactly two app-plist paths, or none')

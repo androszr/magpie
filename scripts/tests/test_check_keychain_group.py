@@ -14,6 +14,7 @@ import unittest
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO_ROOT, 'scripts', 'check-keychain-group.py')
 TOKEN = '$(KEYCHAIN_ACCESS_GROUP)'
+SKIP_LINE = 'keychain-group: skipped (no ios/ app in this tree)'
 
 
 def run(*paths: str, cwd: str = REPO_ROOT) -> subprocess.CompletedProcess:
@@ -98,8 +99,28 @@ class CheckKeychainGroupTests(unittest.TestCase):
     def test_no_arguments_checks_the_real_tree_and_passes_silently(self) -> None:
         result = run()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout, '')
+        if os.path.isdir(os.path.join(REPO_ROOT, 'ios')):
+            self.assertEqual(result.stdout, '')
+        else:
+            self.assertEqual(result.stdout, SKIP_LINE + '\n')
         self.assertEqual(result.stderr, '')
+
+    def test_no_arguments_without_ios_skips_with_one_line(self) -> None:
+        result = run(cwd=self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, SKIP_LINE + '\n')
+        self.assertEqual(result.stderr, '')
+
+    def test_no_arguments_with_empty_ios_still_fails(self) -> None:
+        os.makedirs(os.path.join(self.tmp, 'ios'))
+        result = run(cwd=self.tmp)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('skipped', result.stdout)
+
+    def test_explicit_missing_file_still_fails(self) -> None:
+        result = run(os.path.join(self.tmp, 'nope-a'), cwd=self.tmp)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('skipped', result.stdout)
 
 
 if __name__ == '__main__':

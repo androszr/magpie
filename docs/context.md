@@ -294,8 +294,10 @@ Decisions, all 2026-12-19:
   keychain sign-in. Residual: plugins are still listed, but no hook runs. Ask in Terminal is
   unchanged on purpose.
 - The five iOS build, test and guard gates and the two iOS workflows were
-  removed; the iOS guard scripts under `scripts/`
-  stay on disk, dormant, and nothing runs them (same plan).
+  removed; the iOS guard scripts under `scripts/` stay on disk. The three guards
+  (`check-entitlements`, `check-privacy-strings`, `check-keychain-group`) print one
+  "skipped" line and exit 0 when run bare in a tree with no ios/ folder; the verifier,
+  `/app-audit` and the still-tracked `ios.yml` still run them (same plan).
 - The iOS preflight profile was replaced on 2026-12-19 by
   `.claude/skills/buildidea/PREFLIGHT-mac-python.md` (checks M1-M13; BLOCK only
   where `tests/test_hermetic.py` would fail), plan

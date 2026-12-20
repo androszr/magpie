@@ -17,6 +17,8 @@ Parsed rather than diffed, so a comment or a reordering is not a failure and a
 real key change is. Pass the Debug and Release entitlements paths as arguments
 (in that order) to run the guard against doctored copies — that is how its bite
 is tested.
+
+With no arguments and no `ios/` folder it prints one "skipped" line and exits 0.
 """
 
 import os
@@ -48,6 +50,9 @@ def load(path: str) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    if not argv and not os.path.isdir('ios'):
+        print('entitlements: skipped (no ios/ app in this tree)')
+        return 0
     paths = tuple(argv) if argv else (DEBUG, RELEASE)
     if len(paths) != 2:
         print('::error::entitlements: pass exactly two entitlements paths, or none')
