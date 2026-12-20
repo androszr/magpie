@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from magpie import fetch, kb, prompts, toolpath, tools, understand, video, youtube
 from magpie import transcribe as tr
 from magpie import settings as settings_mod
+from magpie import topics as topics_mod
 from magpie import ytdlp_update
 from magpie.analytics import track
 from magpie.claude import ClaudeError, SubprocessClaude, extract_json
@@ -393,17 +394,20 @@ def ingest_youtube(url: str, kb_dir, emitter, settings, *, role: str = "note",
         raise
 
 
+# AI Corporate's own "why it matters" focus in the captions-only prompt.
+WHY_FOCUS_AI = (": the retail AI stack,\n  the move from a frontier model to open-source models, costs, "
+                "automation, skills")
+
+
 def _fallback_prompt(meta: Dict[str, Any], body: str, error: str = "") -> str:
-    topics = "\n".join("  - %s" % t for t in kb.TOPICS)
-    head = prompts.load("mission.md").rstrip() + "\n\n" + prompts.load("youtube-fallback.md") \
+    topics = "\n".join("  - %s" % t for t in topics_mod.active().slugs)
+    head = understand.mission_text().rstrip() + "\n\n" + prompts.load("youtube-fallback.md") \
+        .replace("@@WHY_FOCUS@@", understand.why_focus(WHY_FOCUS_AI)) \
         .replace("@@TOPICS@@", topics).replace("@@START@@", understand.START) \
         .replace("@@END@@", understand.END)
-    lines = ["Kind: video (captions and description only)"]
-    for label, key in (("Detected title", "title"), ("Channel", "channel"),
-                       ("Published", "published"), ("Duration", "duration")):
-        if meta.get(key):
-            lines.append("%s: %s" % (label, understand._defang(" ".join(str(meta[key]).split()))))
-    out = (head.rstrip() + "\n\n" + "\n".join(lines) + "\n\n" + understand.START + "\n"
+    details = understand.details_block(meta, understand.VIDEO_FIELDS)
+    out = (head.rstrip() + "\n\nKind: video (captions and description only)"
+           + ("\n\n" + details if details else "") + "\n\n" + understand.START + "\n"
            + understand._defang(body) + "\n" + understand.END + "\n")
     if error:
         out += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error

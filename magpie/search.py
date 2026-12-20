@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
-from magpie import entities, kb_db, kb_index
+from magpie import entities, kb_db, kb_index, textfold
 
 LINE_MAX = 160
 # every generated block (topics, related): other notes' titles are not this note's text
@@ -66,31 +66,65 @@ def search(kb_dir, terms, limit: int = 20) -> List[Hit]:
 # ---------------------------------------------------------------- filters, shared by both backends
 
 FILTER_KEYS = ("topic", "kind", "vendor", "model", "tool", "tag", "baseline", "since")
+FACET_KEYS = FILTER_KEYS[:-1]
+SORTS = ("newest", "oldest", "longest", "title")
 
 
 def clean_filters(raw: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: raw[k] for k in FILTER_KEYS if raw.get(k)}
+    """Each facet becomes a de-duplicated list of values; `since` stays one string."""
+    out: Dict[str, Any] = {}
+    for k in FACET_KEYS:
+        values = kb_db.filter_values(raw or {}, k)
+        if values:
+            out[k] = values
+    since = (raw or {}).get("since")
+    if since:
+        out["since"] = since
+    return out
 
 
 def matches(meta, filters: Dict[str, Any], is_baseline: bool = False) -> bool:
-    """The same rules the index applies in SQL, applied to a note read from its front matter."""
+    """The same rules the index applies in SQL, applied to a note read from its front matter.
+
+    Any of a facet's values may match; every facet that is set must."""
     f = filters or {}
     kind = "baseline" if is_baseline else meta.kind
-    if f.get("topic") and f["topic"] not in meta.topics:
+    topics = kb_db.filter_values(f, "topic")
+    if topics and not any(t in meta.topics for t in topics):
         return False
-    if f.get("kind") and kind != f["kind"]:
+    kinds = kb_db.filter_values(f, "kind")
+    if kinds and kind not in kinds:
         return False
     for flag, names in (("vendor", meta.vendors), ("model", meta.models),
                         ("tool", meta.tools), ("tag", meta.tags)):
-        if f.get(flag):
-            want = entities.entity_key(f[flag])
-            if not any(entities.entity_key(n) == want for n in names):
+        values = kb_db.filter_values(f, flag)
+        if values:
+            have = {entities.entity_key(n) for n in names}
+            if not any(entities.entity_key(v) in have for v in values):
                 return False
-    if f.get("baseline") and meta.baseline != f["baseline"]:
+    baselines = kb_db.filter_values(f, "baseline")
+    if baselines and meta.baseline not in baselines:
         return False
     if f.get("since") and not (meta.ingested and meta.ingested >= f["since"]):
         return False
     return True
+
+
+def sort_metas(metas, how: str):
+    """A new list in the asked order; ties always fall back to the path, so it is stable."""
+    items = list(metas)
+    items.sort(key=lambda m: m.rel_path)
+    if how == "oldest":
+        items.sort(key=lambda m: (not m.ingested, m.ingested))
+    elif how == "longest":
+        items.sort(key=lambda m: m.ingested, reverse=True)
+        items.sort(key=lambda m: -m.duration_seconds if m.duration_seconds > 0 else 0)
+        items.sort(key=lambda m: m.duration_seconds <= 0)
+    elif how == "title":
+        items.sort(key=lambda m: textfold.fold(m.title))
+    else:
+        items.sort(key=lambda m: m.ingested, reverse=True)
+    return items
 
 
 # ---------------------------------------------------------------- find
@@ -104,6 +138,10 @@ class Found(NamedTuple):
     ingested: str
     kind: str
     topics: List[str]
+    summary: str = ""
+    source: str = ""
+    channel: str = ""
+    duration_seconds: int = 0
 
 
 class SearchReport(NamedTuple):
@@ -121,7 +159,8 @@ def _scan_find(kb_dir, terms, filters, limit) -> SearchReport:
         if not matches(meta, filters, is_base):
             continue
         out.append(Found(h.title, h.path, h.hits, h.line, None, "" if is_base else meta.ingested,
-                         "baseline" if is_base else meta.kind, list(meta.topics)))
+                         "baseline" if is_base else meta.kind, list(meta.topics),
+                         meta.summary, meta.source, meta.channel, meta.duration_seconds))
         if len(out) >= max(limit, 0):
             break
     return SearchReport("scan", out)
@@ -141,8 +180,10 @@ def find(kb_dir, terms, filters=None, limit: int = 20) -> SearchReport:
             for f in found:
                 path = (kb / f.rel_path)
                 n, line = kb_db.match_line_and_hits(path, f.title, words, f.loose)
+                summary, source, channel, secs = kb_db.note_extras(conn, f.rel_path)
                 hits.append(Found(f.title, str(path.resolve()), n, line, f.score, f.ingested,
-                                  f.kind, kb_db.topics_of(conn, f.rel_path)))
+                                  f.kind, kb_db.topics_of(conn, f.rel_path), summary, source,
+                                  channel, secs))
         finally:
             conn.close()
         return SearchReport("fts", hits, bool(found) and all(f.loose for f in found))

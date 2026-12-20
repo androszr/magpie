@@ -99,8 +99,8 @@ any of this.
 | `/review [sha \| #pr \| branch]` | graph-aware graded review in plain language | a verdict, offered cards |
 | `/security-audit [scope]` | Cloudflare's audit — guidance by default, six phases on an explicit full-audit request; Dark Army's rules in the skill's `SKILL.md` | findings, offered cards |
 | `/analytics [audit \| check \| pull]` | the event catalogue, its check against the code, and real usage numbers from PostHog | a catalogue, `OK`, or a table |
-| `/app-audit` | entitlement drift, privacy strings, ATS, money-as-Double, background registration, then the app reviewer | a verdict |
-| `/release-ios` | runbook for the TestFlight upload a push to main sets in motion, and the one-time App Store Connect setup | confirmation the build reached the phone |
+| `/security-pass [url]` | dependency audit, secret scan, bundle leak, headers, then the security reviewer | a verdict |
+| `/deploy-web` | runbook for CI, preview and production deploys (push to main = deploy) | confirmation the deploy landed |
 | `/taste <source>` | capture a source's look as `taste/<slug>/index.html`, checked | a checked canvas, a knowledge note |
 
 Skills live in `.claude/skills/` (canonical) and are byte-copied to

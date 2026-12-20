@@ -5,6 +5,7 @@ struct LibraryAskView: View {
     @ObservedObject var library: LibraryStore
     @State private var confirmingClearAll = false
     @State private var hoveredID: UUID?
+    @FocusState private var asking: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -18,7 +19,15 @@ struct LibraryAskView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 TextField("Ask a question about your notes", text: $library.question)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(Signal.prose(13))
+                    .foregroundStyle(Signal.text)
+                    .focused($asking)
+                    .padding(.horizontal, Signal.Space.sm)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: Signal.controlRadius).fill(Signal.well))
+                    .overlay(RoundedRectangle(cornerRadius: Signal.controlRadius)
+                        .strokeBorder(asking ? Signal.accent : Signal.line, lineWidth: 1))
                     .onSubmit { library.ask() }
                     .disabled(library.isAsking)
                 if library.canClear {
@@ -29,27 +38,32 @@ struct LibraryAskView: View {
                 }
                 if library.isAsking {
                     Button("Stop") { library.stopAsking() }
+                        .buttonStyle(SignalButton(variant: .danger, size: 12))
                 } else {
                     Button("Ask") { library.ask() }
+                        .buttonStyle(SignalButton(variant: .primary, size: 12))
                         .disabled(library.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 digestMenu
             }
-            Toggle("Keep the answer in the knowledge base", isOn: $library.saveAnswer)
-                .toggleStyle(.checkbox)
-                .disabled(library.isAsking)
-            Divider()
+            Toggle(isOn: $library.saveAnswer) {
+                Text("Keep the answer in the knowledge base").font(Signal.prose(12)).foregroundStyle(Signal.text)
+            }
+            .toggleStyle(.checkbox)
+            .disabled(library.isAsking)
+            Rectangle().fill(Signal.line).frame(height: 1)
             if library.showingSavedAnswer, let id = library.shownPastAskID,
                let entry = library.pastAsks.first(where: { $0.id == id }) {
                 HStack {
                     Text("Saved answer from \(entry.askedAt.formatted(.relative(presentation: .named)))")
-                        .foregroundStyle(.secondary)
+                        .font(Signal.prose(12)).foregroundStyle(Signal.muted)
                     Button("Ask again") { library.askAgain(id) }.disabled(!entry.canAskAgain || library.isAsking)
                 }
             }
             ScrollView { answer.frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding(20)
+        .background(Signal.canvas)
     }
 
     private var historyColumn: some View {
@@ -112,62 +126,82 @@ struct LibraryAskView: View {
     }
 
     private var digestMenu: some View {
-        Menu("Digest") {
-            if let topic = library.filters.topic {
+        Menu {
+            if library.filters.topic.count == 1, let topic = library.filters.topic.first {
                 Button("By the selected topic (\(topic))") { library.digest(.topic(topic)) }
             }
             Button("Since the start of this month") { library.digest(.thisMonth) }
             Button("Against where we are today") { library.digest(.baseline) }
             Button("Disagreements") { library.digest(.disagreements) }
+        } label: {
+            Text("Digest").font(Signal.prose(12, weight: .semibold)).foregroundStyle(Signal.text)
         }
+        .menuStyle(.borderlessButton)
         .fixedSize()
         .disabled(library.isAsking)
+    }
+
+    private func body13(_ text: String) -> some View {
+        Text(text).font(Signal.prose(13)).foregroundStyle(Signal.muted)
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text).font(Signal.prose(14, weight: .semibold)).foregroundStyle(Signal.text)
     }
 
     @ViewBuilder private var answer: some View {
         switch library.askState {
         case .idle:
-            Text("Type a question and press Return. The answer rests only on your notes.").foregroundStyle(.secondary)
+            body13("Type a question and press Return. The answer rests only on your notes.")
         case .asking(let started):
             TimelineView(.periodic(from: started, by: 1)) { context in
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Reading your notes\u{2026} \(Int(context.date.timeIntervalSince(started))) s").foregroundStyle(.secondary)
+                    body13("Reading your notes\u{2026} \(Int(context.date.timeIntervalSince(started))) s")
                 }
             }
         case .failed(let text):
-            Text(text).foregroundStyle(.secondary)
+            body13(text)
         case .answered(let a):
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(a.paragraphs.enumerated()), id: \.offset) { _, p in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(p.text).textSelection(.enabled)
+                        Text(p.text).font(Signal.prose(14)).foregroundStyle(Signal.text).textSelection(.enabled)
                         HStack(spacing: 4) {
                             ForEach(p.sources, id: \.self) { n in
                                 if let source = a.source(n) {
                                     Button("\(n)") { library.openCitation(source) }
                                         .help(source.title)
-                                        .buttonStyle(.bordered).controlSize(.small)
+                                        .buttonStyle(SignalButton(variant: .secondary, size: 11))
                                 }
                             }
                         }
                     }
                 }
                 if !a.notCovered.isEmpty {
-                    Text("Not covered by the notes").font(.headline)
-                    ForEach(a.notCovered, id: \.self) { Text("\u{2022} \($0)") }
-                }
-                if !a.uncited.isEmpty {
-                    Text("Said without a source").font(.headline)
-                    ForEach(a.uncited, id: \.self) { Text("\u{2022} \($0)") }
-                }
-                if !a.sources.isEmpty {
-                    Text("Sources").font(.headline)
-                    ForEach(a.sources) { s in
-                        Button("\(s.n). \(s.title.isEmpty ? s.label : s.title)") { library.openCitation(s) }.buttonStyle(.link)
+                    title("Not covered by the notes")
+                    ForEach(a.notCovered, id: \.self) {
+                        Text("\u{2022} \($0)").font(Signal.prose(14)).foregroundStyle(Signal.text)
                     }
                 }
-                if a.savedPath != nil { Label("Saved to the knowledge base", systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+                if !a.uncited.isEmpty {
+                    title("Said without a source")
+                    ForEach(a.uncited, id: \.self) {
+                        Text("\u{2022} \($0)").font(Signal.prose(14)).foregroundStyle(Signal.text)
+                    }
+                }
+                if !a.sources.isEmpty {
+                    title("Sources")
+                    ForEach(a.sources) { s in
+                        Button("\(s.n). \(s.title.isEmpty ? s.label : s.title)") { library.openCitation(s) }
+                            .buttonStyle(SignalButton(variant: .quiet, size: 12))
+                    }
+                }
+                if a.savedPath != nil {
+                    Label { body13("Saved to the knowledge base") } icon: {
+                        Image(systemName: "checkmark.circle").foregroundStyle(Signal.accent)
+                    }
+                }
             }
         }
     }

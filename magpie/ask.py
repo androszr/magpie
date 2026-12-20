@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from magpie import kb as kb_mod, kb_db, kb_index, prompts, search as search_mod
+from magpie import topics as topics_mod
 from magpie import stopwords, textfold, toolpath
 from magpie.analytics import track
 from magpie.claude import ClaudeError, SubprocessClaude, extract_json
@@ -276,7 +277,7 @@ def retrieve(kb_dir, question: str) -> Tuple[List[Source], str, List[str]]:
 
 def _allowed(rel: str) -> bool:
     first = rel.split("/", 1)[0]
-    return first not in ("answers", "topics", "entities") and rel != "index.md"
+    return first not in ("answers", "topics", "entities", "archive") and rel != "index.md"
 
 
 # ---------------------------------------------------------------- digest selection
@@ -354,7 +355,7 @@ def _header(s: Source) -> str:
 
 
 def build_prompt(instructions: str, question: str, sources: List[Source], retry_reason: str = "") -> str:
-    parts = [prompts.load("mission.md").rstrip(), instructions.rstrip(),
+    parts = [topics_mod.mission_for(topics_mod.active()).rstrip(), instructions.rstrip(),
              "<<<QUESTION_START>>>\n%s\n<<<QUESTION_END>>>" % _strip_markers(question).strip()]
     body = ["<<<SOURCES_START>>>"]
     for s in sources:
@@ -554,7 +555,8 @@ def _run(kb_dir, mode: str, digest_mode: str, question: str, instructions: str, 
         "uncited_count": len(answer.uncited), "not_covered_count": len(answer.not_covered),
         "citations_dropped": answer.dropped, "retried": "claude_retried" in warnings,
         "saved": saved is not None, "backend": backend,
-        "duration_ms": int((time.time() - started) * 1000), "json": bool(as_json)})
+        "duration_ms": int((time.time() - started) * 1000), "json": bool(as_json),
+        "base_builtin": topics_mod.active().builtin})
     return Outcome(True, mode, markdown, answer.paragraphs, cited, answer.not_covered, answer.uncited,
                    saved, warnings, None, "", {s.n: str(root / s.rel_path) for s in cited})
 

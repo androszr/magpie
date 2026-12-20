@@ -61,6 +61,8 @@ class PrepareTests(TerminalBase):
         self.assertTrue(skill.startswith("---\nname: magpie-kb\ndescription: "))
         self.assertIn(self.kb, skill)
         self.assertIn("search <words> --json", skill)
+        self.assertIn("`archive/<stem>/`", skill)
+        self.assertIn("never cite them", skill)
         self.assertIn(str(terminal.BIN), skill)
 
     def test_rewrites_on_every_launch(self):

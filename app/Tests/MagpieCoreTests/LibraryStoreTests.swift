@@ -40,26 +40,30 @@ final class LibraryStoreTests: XCTestCase {
     private var opener = LibraryFakeOpener()
     private var events = LibraryEvents()
     private var web: [URL] = []
+    private var existing: Set<String> = []
     private var files: [String: String] = [
         "/kb/notes/agents.md": String(decoding: Fixture.data("note-article.md"), as: UTF8.self),
         "/kb/notes/second.md": String(decoding: Fixture.data("note-video.md"), as: UTF8.self),
         "/kb/baseline.md": "# Where we are today\n\nText.",
+        "/kb/notes/full.md": String(decoding: Fixture.data("note-video-full.md"), as: UTF8.self),
     ]
 
     override func setUp() {
-        runner = LibraryFakeRunner(); opener = LibraryFakeOpener(); events = LibraryEvents(); web = []
+        runner = LibraryFakeRunner(); opener = LibraryFakeOpener(); events = LibraryEvents(); web = []; existing = []
     }
 
-    private func makeStore(kbExists: Bool = true, askHistory: AskHistory? = nil) -> LibraryStore {
+    private func makeStore(kbExists: Bool = true, defaults: UserDefaults? = nil, askHistory: AskHistory? = nil) -> LibraryStore {
         let events = self.events
         return LibraryStore(
             runner: runner, opener: opener, kbDir: "/kb",
             readFile: { [files] in files[$0] },
             directoryExists: { _ in kbExists },
+            fileExists: { [existing] in existing.contains($0) },
             sleeper: { _ in }, debounceNanos: 0,
             openWeb: { [unowned self] in self.web.append($0) },
             track: { events.add($0, $1) },
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            defaults: defaults,
             askHistory: askHistory
         )
     }
@@ -75,6 +79,112 @@ final class LibraryStoreTests: XCTestCase {
             default: return LibraryOutput(stdout: Data(), exitCode: 2)
             }
         }
+    }
+
+    private func freshDefaults() -> UserDefaults {
+        let name = "magpie-tests-\(UUID())"
+        let d = UserDefaults(suiteName: name)!
+        addTeardownBlock { d.removePersistentDomain(forName: name) }
+        return d
+    }
+
+    // MARK: sorting and several values
+
+    func testSortPassesFlagAndOmitsNewest() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--limit", "200", "--json"])
+        store.setSort(.longest); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--sort", "longest", "--limit", "200", "--json"])
+        store.setSort(.newest); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--limit", "200", "--json"])
+    }
+
+    func testSortPersistsAcrossStores() async {
+        routeDefault()
+        let d = freshDefaults()
+        let first = makeStore(defaults: d)
+        first.setSort(.title)
+        let second = makeStore(defaults: d)
+        XCTAssertEqual(second.sort, .title)
+    }
+
+    func testUnknownSavedSortIsNewest() {
+        let d = freshDefaults()
+        d.set("sideways", forKey: "librarySort")
+        let store = makeStore(defaults: d)
+        XCTAssertEqual(store.sort, .newest)
+        XCTAssertEqual(d.string(forKey: "librarySort"), "sideways")
+    }
+
+    func testSortIgnoredWhileSearching() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.setSort(.oldest); await store.waitForListing()
+        XCTAssertTrue(store.sortApplies)
+        store.query = "agents"; await store.waitForListing()
+        XCTAssertFalse(store.sortApplies)
+        XCTAssertEqual(runner.calls(starting: "search").last, ["search", "--limit", "50", "--json", "--", "agents"])
+    }
+
+    func testLoadMoreKeepsSort() async {
+        runner.handler = { args in
+            if args.first == "list" {
+                let more = args.contains("--offset")
+                return LibraryOutput(stdout: Data(#"{"backend":"fts","total":2,"results":[{"title":"\#(more ? "B" : "A")","path":"/kb/notes/\#(more ? "b" : "a").md"}]}"#.utf8), exitCode: 0)
+            }
+            return fixtureOutput("library-facets.json")
+        }
+        let store = makeStore()
+        store.setSort(.title); await store.waitForListing()
+        store.loadMore(); await store.waitForListing()
+        let page2 = runner.calls(starting: "list").last!
+        XCTAssertTrue(page2.contains("--offset"))
+        XCTAssertEqual(Array(page2.prefix(3)), ["list", "--sort", "title"])
+    }
+
+    func testToggleTwoValuesSendsBothFlags() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.toggleFilter("tag", "a"); await store.waitForListing()
+        store.toggleFilter("tag", "b"); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--tag", "a", "--tag", "b", "--limit", "200", "--json"])
+        store.toggleFilter("tag", "a"); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--tag", "b", "--limit", "200", "--json"])
+    }
+
+    func testLegacySavedFilterLoads() async {
+        routeDefault()
+        let d = freshDefaults()
+        d.set(Data(#"{"vendor":"Anthropic"}"#.utf8), forKey: "libraryFilters")
+        let store = makeStore(defaults: d)
+        store.windowOpened(); await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").first, ["list", "--vendor", "Anthropic", "--limit", "200", "--json"])
+    }
+
+    func testFilterEventCountsValues() async {
+        routeDefault()
+        let store = makeStore()
+        store.toggleFilter("tag", "secret one"); store.toggleFilter("tag", "secret two")
+        let e = events.all.filter { $0.0 == "library_filter_used" }
+        XCTAssertEqual(e.last?.1["values_in_facet"], .int(2))
+        XCTAssertEqual(e.last?.1["facet"], .string("tag"))
+        XCTAssertFalse(e.contains { $0.1.values.contains(.string("secret one")) })
+    }
+
+    func testSortedAndExpandedEvents() {
+        let store = makeStore()
+        store.setSort(.longest)
+        store.toggleExpanded("tag", hiddenCount: 22)
+        store.toggleExpanded("tag", hiddenCount: 22)
+        XCTAssertEqual(events.all.filter { $0.0 == "library_sorted" }.map { $0.1["sort"] }, [.string("longest")])
+        let ex = events.all.filter { $0.0 == "library_facet_expanded" }
+        XCTAssertEqual(ex.count, 1)
+        XCTAssertEqual(ex.first?.1["hidden_count"], .int(22))
+        XCTAssertFalse(store.expandedFacets.contains("tag"))
     }
 
     // MARK: listing
@@ -289,10 +399,10 @@ final class LibraryStoreTests: XCTestCase {
         store.handleLink("second.md"); await store.waitForSelection()
         XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
         store.handleLink("../topics/agents.md"); await store.waitForListing()
-        XCTAssertEqual(store.filters.topic, "agents")
+        XCTAssertEqual(store.filters.topic, ["agents"])
         XCTAssertEqual(store.tab, .browse)
         store.handleLink("../entities/vendor-anthropic.md"); await store.waitForListing()
-        XCTAssertEqual(store.filters.vendor, "Anthropic")
+        XCTAssertEqual(store.filters.vendor, ["Anthropic"])
         store.handleLink("../baseline.md"); await store.waitForSelection()
         XCTAssertEqual(store.selectedPath, "/kb/baseline.md")
         store.handleLink("https://example.com/p")
@@ -675,5 +785,376 @@ final class LibraryStoreTests: XCTestCase {
         store.question = "New"; store.ask()
         XCTAssertNil(store.shownPastAskID)
         store.stopAsking()
+    }
+
+    // MARK: knowledge bases
+
+    func testConfigureWithANewBaseClearsTheOldOneAndNamesItOnEveryCommand() async {
+        routeDefault()
+        let store = makeStore()
+        let ai = KnowledgeBase(id: "ai-corporate", name: "AI Corporate", path: "/kb", builtin: true)
+        let cooking = KnowledgeBase(id: "cooking", name: "Cooking", path: "/cooking")
+        XCTAssertFalse(store.configure(base: ai))
+        store.windowOpened()
+        await store.waitForListing()
+        XCTAssertEqual(runner.calls(starting: "list").last?.prefix(2), ["list", "--base=ai-corporate"])
+        store.setFilter("kind", "video")
+        await store.waitForListing()
+        store.select(store.rows[0])
+        await store.waitForSelection()
+        XCTAssertNotNil(store.selectedPath)
+        XCTAssertTrue(store.configure(base: cooking))
+        XCTAssertNil(store.selectedPath)
+        XCTAssertTrue(store.filters.isEmpty)
+        XCTAssertFalse(store.canGoBack)
+        XCTAssertEqual(store.askState, .idle)
+        XCTAssertEqual(store.kbDir, "/cooking")
+        XCTAssertEqual(store.baseId, "cooking")
+        store.reload()
+        await store.waitForListing()
+        await store.waitForFacets()
+        XCTAssertEqual(runner.calls(starting: "list").last, ["list", "--base=cooking", "--limit", "200", "--json"])
+        XCTAssertEqual(runner.calls(starting: "facets").last, ["facets", "--base=cooking", "--json"])
+        store.question = "what is new"
+        store.ask()
+        await store.waitForAsk()
+        XCTAssertEqual(runner.calls(starting: "ask").last, ["ask", "--base=cooking", "--json", "--", "what is new"])
+        XCTAssertFalse(store.configure(base: cooking), "the same base again changes nothing")
+    }
+
+    // MARK: the header card and its source button
+
+    private func fullRow() -> NoteRow { NoteRow(title: "Skills", path: "/kb/notes/full.md", kind: "video") }
+
+    func testOpeningANoteBuildsItsHeader() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(fullRow())
+        await store.waitForSelection()
+        XCTAssertEqual(store.header?.title, "Skills for agents")
+        XCTAssertEqual(store.header?.byline, "Some Channel")
+        XCTAssertEqual(store.header?.duration, "17:40")
+        XCTAssertEqual(store.header?.topics, ["automation", "skills-technical"])
+        store.select(NoteRow(title: "x", path: "/kb/notes/missing.md"))
+        await store.waitForSelection()
+        XCTAssertNil(store.header)
+    }
+
+    func testTheHeaderSourceButtonOpensTheBrowserAndIsCounted() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(fullRow())
+        await store.waitForSelection()
+        store.openSource(placement: "header")
+        XCTAssertEqual(web, [URL(string: "https://www.youtube.com/watch?v=abc123")!])
+        let opened = events.all.filter { $0.0 == "library_source_opened" }
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertEqual(opened[0].1, ["placement": .string("header"), "kind": .string("video")])
+    }
+
+    func testTheToolbarPlacementIsReported() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(fullRow())
+        await store.waitForSelection()
+        store.openSource(placement: "toolbar")
+        store.openSource(placement: "anything")
+        let placements = events.all.filter { $0.0 == "library_source_opened" }.map { $0.1["placement"] }
+        XCTAssertEqual(placements, [.string("toolbar"), .string("header")])
+    }
+
+    func testNoSourceMeansNoOpenAndNoEvent() async {
+        routeDefault()
+        let store = makeStore()
+        store.select(NoteRow(title: "Second", path: "/kb/notes/second.md", kind: "video"))
+        await store.waitForSelection()
+        store.openSource(placement: "header")
+        XCTAssertTrue(web.isEmpty)
+        XCTAssertTrue(events.all.filter { $0.0 == "library_source_opened" }.isEmpty)
+    }
+
+    func testArrowKeysMoveTheSelectionAndStopAtTheEnds() async {
+        routeDefault()
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        func opens() -> Int { events.all.filter { $0.0 == "library_note_opened" }.count }
+        store.selectAdjacent(-1)
+        XCTAssertNil(store.selectedPath)
+        store.selectAdjacent(1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/agents.md")
+        store.selectAdjacent(-1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/agents.md")
+        store.selectAdjacent(1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        let before = opens()
+        store.selectAdjacent(1)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        XCTAssertEqual(opens(), before)
+    }
+
+    // MARK: reading aids
+
+    private func videoNote(transcript: String?) -> String {
+        let key = transcript.map { "transcript: \"\($0)\"\n" } ?? ""
+        return "---\nkind: video\n\(key)---\n# Video\n\nAgents memory in a plan.\n"
+    }
+
+    func testHighlightTermsFollowTheListingThatLanded() async {
+        routeDefault()
+        let store = makeStore()
+        store.query = "agents memory"
+        await store.waitForListing()
+        XCTAssertEqual(store.highlightTerms, ["agents", "memory"])
+        store.query = ""
+        await store.waitForListing()
+        XCTAssertEqual(store.highlightTerms, [])
+    }
+
+    func testTranscriptPathWhenTheFileIsThere() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: "second.transcript.md")
+        existing = ["/kb/notes/second.transcript.md"]
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[1]); await store.waitForSelection()
+        XCTAssertEqual(store.transcriptPath, "/kb/notes/second.transcript.md")
+    }
+
+    func testNoTranscriptPathWhenTheFileIsMissingOrTheKeyIsAbsent() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: "second.transcript.md")
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[1]); await store.waitForSelection()
+        XCTAssertNil(store.transcriptPath)
+        files["/kb/notes/second.md"] = videoNote(transcript: nil)
+        let again = makeStore()
+        again.windowOpened(); await again.waitForListing()
+        again.select(again.rows[1]); await again.waitForSelection()
+        XCTAssertNil(again.transcriptPath)
+    }
+
+    func testOpenTranscriptOpensItAndBackReturns() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: "second.transcript.md")
+        files["/kb/notes/second.transcript.md"] = "# Transcript: Video\n\nWords."
+        existing = ["/kb/notes/second.transcript.md"]
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[1]); await store.waitForSelection()
+        store.openTranscript(); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.transcript.md")
+        XCTAssertTrue(store.canGoBack)
+        XCTAssertNil(store.transcriptPath)
+        XCTAssertEqual(events.all.last?.1["via"], .string("transcript"))
+        store.goBack(); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+    }
+
+    func testRequestSearchFocusFromAskSwitchesToBrowse() {
+        let store = makeStore()
+        store.tab = .ask
+        store.requestSearchFocus()
+        XCTAssertEqual(store.tab, .browse)
+        XCTAssertTrue(store.searchFocusRequested)
+        XCTAssertEqual(events.all.last?.0, "library_search_focused")
+        XCTAssertEqual(events.all.last?.1["from_tab"], .string("ask"))
+        store.searchFocusHandled()
+        XCTAssertFalse(store.searchFocusRequested)
+    }
+
+    func testFrameEnlargedCarriesSectionAndBucket() {
+        let store = makeStore()
+        store.frameEnlarged(inEveryFrame: true, galleryCount: 12)
+        XCTAssertEqual(events.all.last?.0, "library_frame_enlarged")
+        XCTAssertEqual(events.all.last?.1["section"], .string("every_frame"))
+        XCTAssertEqual(events.all.last?.1["frames_bucket"], .string("10-49"))
+    }
+
+    func testNoteOpenedSaysWhetherAListedWordIsInIt() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: nil)
+        let store = makeStore()
+        store.query = "memory"
+        await store.waitForListing()
+        store.select(store.rows[0]); await store.waitForSelection()
+        XCTAssertEqual(events.all.last(where: { $0.0 == "library_note_opened" })?.1["highlighted"], .bool(false))
+        files["/kb/notes/agents.md"] = videoNote(transcript: nil)   // readFile captured the map at makeStore, so a new store
+        let again = makeStore()
+        again.query = "memory"
+        await again.waitForListing()
+        again.select(again.rows[0]); await again.waitForSelection()
+        XCTAssertEqual(events.all.last(where: { $0.0 == "library_note_opened" })?.1["highlighted"], .bool(true))
+    }
+
+    // MARK: archiving a duplicate
+
+    private func routeArchive(_ archive: @escaping ([String]) async throws -> LibraryOutput) {
+        routeDefault()
+        let base = runner.handler
+        runner.handler = { args in
+            if args.first == "archive" { return try await archive(args) }
+            return try await base(args)
+        }
+    }
+
+    private func archiveOk() -> LibraryOutput {
+        LibraryOutput(stdout: Data(#"{"archived":"/kb/archive/again","note":"/kb/notes/again.md","kept":"/kb/notes/agents.md","moved":["again.md"],"reindexed":true,"warnings":[]}"#.utf8), exitCode: 0)
+    }
+
+    private func openedStore() async -> LibraryStore {
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[0]); await store.waitForSelection()
+        return store
+    }
+
+    func testArchiveDuplicateSendsKeepAndRefreshesListAndRelated() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        let listsBefore = runner.calls(starting: "list").count
+        let relatedBefore = runner.calls(starting: "related").count
+        let dup = store.related[1]
+        store.archiveDuplicate(dup)
+        await store.waitForArchive()
+        XCTAssertEqual(runner.calls(starting: "archive"),
+                       [["archive", "--keep", "/kb/notes/agents.md", "--json", "--", "/kb/notes/again.md"]])
+        await store.waitForListing(); await store.waitForSelection()
+        XCTAssertGreaterThan(runner.calls(starting: "list").count, listsBefore)
+        XCTAssertGreaterThan(runner.calls(starting: "related").count, relatedBefore)
+        XCTAssertEqual(store.archiveState, .archived(LibraryText.archived("Agents again")))
+    }
+
+    func testArchiveDuplicateDropsTheRowAndTheBackStep() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        store.openRelated(store.related[1]); await store.waitForSelection()
+        store.goBack(); await store.waitForSelection()
+        // Back history now empty; push the archived path again, then return to the kept note.
+        store.openRelated(store.related[1]); await store.waitForSelection()
+        XCTAssertTrue(store.canGoBack)
+        store.openRelated(RelatedRow.testRow(path: "/kb/notes/agents.md")); await store.waitForSelection()
+        let dup = RelatedRow.testRow(path: "/kb/notes/again.md", duplicate: true)
+        store.archiveDuplicate(dup)
+        await store.waitForArchive()
+        XCTAssertFalse(store.related.contains { $0.path == "/kb/notes/again.md" })
+        store.goBack(); await store.waitForSelection()
+        XCTAssertNotEqual(store.selectedPath, "/kb/notes/again.md")
+    }
+
+    func testArchiveFailureShowsThePutBackSentenceAndKeepsTheRows() async {
+        routeArchive { _ in LibraryOutput(stdout: Data(#"{"error":"move_failed","folder":null,"moved":[],"left":["again.md"]}"#.utf8), exitCode: 1) }
+        let store = await openedStore()
+        let before = store.related
+        store.archiveDuplicate(store.related[1])
+        await store.waitForArchive()
+        XCTAssertEqual(store.archiveState, .failed(LibraryText.archiveFailed(reason: "move_failed")))
+        XCTAssertTrue(LibraryText.archiveFailed(reason: "move_failed").contains("put back"))
+        XCTAssertEqual(store.related, before)
+        let last = events.all.last { $0.0 == "library_duplicate_archived" }
+        XCTAssertEqual(last?.1["status"], .string("failed"))
+        XCTAssertEqual(last?.1["reason"], .string("move_failed"))
+    }
+
+    func testArchiveDoesNothingForANonDuplicateRow() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[0])
+        await store.waitForArchive()
+        XCTAssertTrue(runner.calls(starting: "archive").isEmpty)
+        XCTAssertEqual(store.archiveState, .idle)
+    }
+
+    func testArchiveSecondCallWhileArchivingDoesNothingAndSelectingDoesNotCancel() async {
+        let gate = ArchiveGate()
+        routeArchive { [self] _ in await gate.wait(); return archiveOk() }
+        let store = await openedStore()
+        let dup = store.related[1]
+        store.archiveDuplicate(dup)
+        XCTAssertTrue(store.isArchiving)
+        store.archiveDuplicate(dup)
+        store.openRelated(store.related[0]); await store.waitForSelection()
+        XCTAssertTrue(store.isArchiving)
+        gate.open()
+        await store.waitForArchive()
+        XCTAssertEqual(runner.calls(starting: "archive").count, 1)
+        XCTAssertEqual(store.archiveState, .idle)  // the person moved on; the sentence is not shown under another note
+    }
+
+    func testArchiveTimeoutRefreshesListAndRelated() async {
+        routeArchive { _ in throw LibraryError.timedOut }
+        let store = await openedStore()
+        let lists = runner.calls(starting: "list").count
+        let related = runner.calls(starting: "related").count
+        store.archiveDuplicate(store.related[1])
+        await store.waitForArchive(); await store.waitForListing(); await store.waitForSelection()
+        XCTAssertEqual(store.archiveState, .failed(LibraryText.archiveFailed(reason: "timed_out")))
+        XCTAssertTrue(LibraryText.archiveFailed(reason: "timed_out").contains("took too long"))
+        XCTAssertNotEqual(LibraryText.archiveFailed(reason: "timed_out"), LibraryText.archiveFailed(reason: "other"))
+        XCTAssertGreaterThan(runner.calls(starting: "list").count, lists)
+        XCTAssertGreaterThan(runner.calls(starting: "related").count, related)
+    }
+
+    func testArchiveSentenceNeverLandsUnderAnotherNote() async {
+        let gate = ArchiveGate()
+        routeArchive { [self] _ in await gate.wait(); return archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[1])
+        store.openRelated(store.related[0]); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        gate.open()
+        await store.waitForArchive()
+        XCTAssertEqual(store.archiveState, .idle)
+    }
+
+    func testArchiveSucceedingWhileTheDuplicateIsOpenReturnsToTheKeptNote() async {
+        let gate = ArchiveGate()
+        routeArchive { [self] _ in await gate.wait(); return archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[1])
+        store.openRelated(store.related[1]); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/again.md")
+        gate.open()
+        await store.waitForArchive(); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/agents.md")
+        XCTAssertFalse(store.canGoBack)
+    }
+
+    func testArchiveDeclinedTracksOnlyTheStatus() async {
+        let store = makeStore()
+        store.archiveDeclined()
+        let e = events.all.filter { $0.0 == "library_duplicate_archived" }
+        XCTAssertEqual(e.count, 1)
+        XCTAssertEqual(e[0].1["status"], .string("declined"))
+    }
+
+    func testArchiveEventsNeverCarryAPathOrATitle() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[1]); await store.waitForArchive()
+        store.archiveDeclined()
+        for e in events.all where e.0 == "library_duplicate_archived" {
+            for (_, v) in e.1 {
+                if case .string(let s) = v {
+                    XCTAssertFalse(s.contains("/")); XCTAssertFalse(s.contains("Agents"))
+                }
+            }
+        }
+        XCTAssertTrue(LibraryText.archiveConfirmTitle("T").contains("T"))
+    }
+}
+
+private actor ArchiveGate {
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async { if opened { return }; await withCheckedContinuation { waiters.append($0) } }
+    nonisolated func open() { Task { await release() } }
+    private func release() { opened = true; waiters.forEach { $0.resume() }; waiters = [] }
+}
+
+private extension RelatedRow {
+    static func testRow(path: String, duplicate: Bool = false) -> RelatedRow {
+        let json = #"{"title":"T","path":"\#(path)","duplicate":\#(duplicate)}"#
+        return try! JSONDecoder().decode(RelatedRow.self, from: Data(json.utf8))
     }
 }

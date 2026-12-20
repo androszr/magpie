@@ -8,9 +8,7 @@ The object has these keys:
 - "title": string. A clear title for the item.
 - "summary": string. 4 to 8 sentences: what the item is, who wrote it and from what
   experience, its main argument, and what it concludes.
-- "why_it_matters": string. 3 to 6 sentences on why it matters for the mission above: the
-  retail AI stack, the move from a frontier model to open-source models, costs, automation,
-  skills. Be specific to this item; no generic praise.
+- "why_it_matters": string. 3 to 6 sentences on why it matters for the mission above@@WHY_FOCUS@@. Be specific to this item; no generic praise.
 - "key_points": array of short strings, one complete sentence each. Keep every concrete
   number, name, tool, method and result the item gives. The DEPTH line below says how many.
 - "sections": array of {"heading": string, "body": string}. Walk through the item's own

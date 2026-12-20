@@ -12,11 +12,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from magpie import kb_index
-from magpie.topics import TOPICS as TOPIC_LIST, TOPIC_SLUGS
-
-TOPICS = TOPIC_SLUGS
-TOPIC_NAMES = {t.slug: t.name for t in TOPIC_LIST}
+from magpie import kb_index, links, mdsafe
+from magpie import topics as topics_mod
+from magpie.analytics import track
 
 KINDS = ("article", "video")
 MAX_SLUG = 60
@@ -81,8 +79,9 @@ class Note:
         if self.kind not in KINDS:
             raise ValueError("kind must be one of %s" % (KINDS,))
         seen = []
+        allowed = topics_mod.active().slugs
         for t in self.topics:
-            if t not in TOPICS:
+            if t not in allowed:
                 raise ValueError("unknown topic: %r" % (t,))
             if t not in seen:
                 seen.append(t)
@@ -101,6 +100,7 @@ def _q(s: str) -> str:
 
 TRANSCRIPT_SUFFIX = ".transcript.md"
 SOURCE_SUFFIX = ".source.md"
+FRAMES_SUFFIX = "-frames"
 BASELINE_WORDS = {"new": "New", "confirms": "Confirms it", "extends": "Extends it",
                   "contradicts": "Contradicts it", "unrelated": "Unrelated"}
 
@@ -111,6 +111,31 @@ def is_transcript(name: str) -> bool:
 
 def is_source(name: str) -> bool:
     return str(name).endswith(SOURCE_SUFFIX)
+
+
+def note_family(notes: Path, stem: str) -> List[Path]:
+    """The note and every file filed with it: `<stem>.md`, then each `<stem>.<x>` that is not another
+    note, then the `<stem>-frames` folder. Never a neighbour such as `<stem>-2.md`."""
+    notes = Path(notes)
+    out = [notes / (stem + ".md")]
+    rest = []
+    names = sorted(os.listdir(str(notes)))
+    # Longer-named notes (`<stem>.y.md`) that own their own sidecars: never take those.
+    owners = [n[:-3] for n in names
+              if n.startswith(stem + ".") and n != stem + ".md" and n.endswith(".md") and not (is_transcript(n) or is_source(n))]
+    for name in names:
+        if name.startswith(".") or name == stem + ".md" or not name.startswith(stem + "."):
+            continue
+        if name.endswith(".md") and not (is_transcript(name) or is_source(name)):
+            continue
+        if any(name.startswith(p + ".") or name == p + FRAMES_SUFFIX for p in owners):
+            continue
+        rest.append(notes / name)
+    out += rest
+    frames = notes / (stem + FRAMES_SUFFIX)
+    if frames.is_dir():
+        out.append(frames)
+    return out
 
 
 _RESERVED_KEYS = ("title", "source", "kind", "ingested", "topics", "transcript",
@@ -133,12 +158,13 @@ def _extra_lines(extra: Optional[Dict[str, Any]]) -> List[str]:
 
 
 def render_note(note: Note, stem: str = "") -> str:
+    esc = mdsafe.escape
     v = note.video
     extra = note.extra_front_matter or {}
     head = [
         "---",
         "title: %s" % _q(note.title),
-        "source: %s" % _q(note.source),
+        "source: %s" % _q(links.scrub_url(note.source).url),
         "kind: %s" % _q(note.kind),
         "ingested: %s" % _q(note.ingested.isoformat()),
     ]
@@ -163,46 +189,46 @@ def render_note(note: Note, stem: str = "") -> str:
         "---",
         "",
     ] + banner + [
-        "# %s" % note.title,
+        "# %s" % esc(note.title),
         "",
         "## Summary",
         "",
-        note.summary,
+        esc(note.summary),
         "",
-        "## Why it matters for our AI stack",
+        "## Why it matters for our AI stack" if topics_mod.active().builtin else "## Why it matters",
         "",
-        note.why_it_matters,
+        esc(note.why_it_matters),
         "",
     ]
     if note.baseline_relation in BASELINE_WORDS:
         lines += ["## Against where we are today", "",
-                  ("**%s.** %s" % (BASELINE_WORDS[note.baseline_relation], note.baseline_note)).strip(), "",
+                  ("**%s.** %s" % (BASELINE_WORDS[note.baseline_relation], esc(note.baseline_note))).strip(), "",
                   "[Where we are today](../baseline.md)", ""]
     lines += ["## Key points", ""]
-    lines += ["- %s" % p for p in note.key_points]
+    lines += ["- %s" % esc(p) for p in note.key_points]
     if note.sections:
         lines += ["", "## In detail"]
         for heading, body in note.sections:
-            lines += ["", "### %s" % heading, "", body]
+            lines += ["", "### %s" % esc(heading), "", esc(body)]
     if note.takeaways:
         lines += ["", "## What we could try", ""]
-        lines += ["- %s" % t for t in note.takeaways]
+        lines += ["- %s" % esc(t) for t in note.takeaways]
     if note.caveats:
         lines += ["", "## Caveats", ""]
-        lines += ["- %s" % c for c in note.caveats]
+        lines += ["- %s" % esc(c) for c in note.caveats]
     if v is not None and v.observations:
         lines += ["", "## What the video shows", ""]
         for t, frame, text in v.observations:
-            lines.append("- **[%s]** %s" % (t, text))
+            lines.append("- **[%s]** %s" % (t, esc(text)))
             if frame in v.thumbs:
-                lines.append("  ![%s](%s-frames/%s)" % (t, stem, frame))
+                lines.append("  ![%s](%s%s/%s)" % (t, stem, FRAMES_SUFFIX, frame))
     if v is not None and any(frame in v.thumbs for _, frame in v.frames):
         lines += ["", "## Every frame", ""]
         for t, frame in v.frames:
             if frame in v.thumbs:
-                lines.append("- **[%s]** ![%s](%s-frames/%s)" % (t, t, stem, frame))
+                lines.append("- **[%s]** ![%s](%s%s/%s)" % (t, t, stem, FRAMES_SUFFIX, frame))
     lines += ["", "## Source details", ""]
-    details = list(note.source_details)
+    details = [esc(d) for d in note.source_details]
     if note.source_link:
         details.append("Full text: [source text](%s)" % note.source_link)
     if v is not None and v.has_sidecar:
@@ -241,7 +267,7 @@ def _write_video_note(kb_dir, note: Note, base: str) -> Path:
         stem = base if n == 1 else "%s-%d" % (base, n)
         target = notes / (stem + ".md")
         side = notes / (stem + TRANSCRIPT_SUFFIX)
-        frames = notes / (stem + "-frames")
+        frames = notes / (stem + FRAMES_SUFFIX)
         if target.exists() or side.exists() or frames.exists():
             continue
         text = render_note(note, stem)
@@ -249,12 +275,13 @@ def _write_video_note(kb_dir, note: Note, base: str) -> Path:
         made_frames = False
         try:
             if v.has_sidecar:
-                body = v.transcript if v.transcript is not None else "No spoken words were found."
+                body = (mdsafe.escape_transcript(v.transcript) if v.transcript is not None
+                        else "No spoken words were found.")
                 if v.slides:
-                    body += "\n\n## On screen\n\n" + v.slides
+                    body += "\n\n## On screen\n\n" + mdsafe.escape_transcript(v.slides)
                 with open(str(side), "x", encoding="utf-8") as fh:
                     fh.write("# Transcript: %s\n\n[Back to the note](%s.md)\n\n%s\n"
-                             % (note.title, stem, body))
+                             % (mdsafe.escape(note.title), stem, body))
                 made.append(side)
             if v.thumbs:
                 frames.mkdir()
@@ -349,10 +376,53 @@ def _write_with_side_files(notes: Path, note: Note, base: str,
     raise FileExistsError("no free note name for %s" % base)
 
 
+def _untrusted_fields(note: Note) -> List[str]:
+    out = [note.title, note.summary, note.why_it_matters, note.baseline_note]
+    out += list(note.key_points) + list(note.takeaways) + list(note.caveats)
+    out += list(note.source_details)
+    for heading, body in note.sections:
+        out += [heading, body]
+    if note.video is not None:
+        out += [text for _, _, text in note.video.observations]
+    return [str(f) for f in out if f]
+
+
+def _count_escaped(note: Note) -> Tuple[int, int]:
+    """(characters escaped in the note's fields, in its transcript and slide record)."""
+    body = sum(len(mdsafe.escape(f)) - len(f) for f in _untrusted_fields(note))
+    side = 0
+    v = note.video
+    if v is not None:
+        for t in (v.transcript, v.slides):
+            if t:
+                side += len(mdsafe.escape_transcript(t)) - len(t)
+    return body, side
+
+
+def _track_escaped(note: Note) -> None:
+    body, side = _count_escaped(note)
+    total = body + side
+    if total > 0:
+        track("note_markup_escaped", {
+            "kind": note.kind,
+            "escaped_bucket": "1" if total == 1 else ("2-9" if total < 10 else "10+"),
+            "in_transcript": side > 0})
+
+
 def write_note(kb_dir, note: Note, side_files: Optional[Dict[str, Callable[[str], str]]] = None,
                warnings: Optional[List[str]] = None) -> Path:
     """side_files: {suffix: builder(stem) -> text}, written beside a non-video note.
     Failures add a warning code to `warnings` and the note is still filed, unlinked."""
+    path = _write_note(kb_dir, note, side_files, warnings)
+    try:  # counting is a measurement; it never fails a note that is already filed
+        _track_escaped(note)
+    except Exception:
+        pass
+    return path
+
+
+def _write_note(kb_dir, note: Note, side_files: Optional[Dict[str, Callable[[str], str]]] = None,
+                warnings: Optional[List[str]] = None) -> Path:
     ensure_layout(kb_dir)
     base = "%s-%s" % (note.ingested.isoformat(), slugify(note.title))
     if note.video is not None:

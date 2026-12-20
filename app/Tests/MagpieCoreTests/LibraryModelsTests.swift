@@ -24,6 +24,55 @@ final class LibraryModelsTests: XCTestCase {
         XCTAssertEqual(r.results[0].baseline, "extends")
     }
 
+    func testRichListRowDecodes() throws {
+        let r = try XCTUnwrap(LibraryJSON.decode(ListResponse.self, from: Fixture.data("library-list-rich.json")))
+        let video = NoteRow(r.results[0]), article = NoteRow(r.results[1])
+        XCTAssertEqual(video.durationText, "1:02:12")
+        XCTAssertEqual(video.channel, "Some Channel")
+        XCTAssertEqual(video.detailLine, "1:02:12 \u{00B7} Some Channel \u{00B7} 2026-12-01")
+        XCTAssertEqual(article.detailLine, "example.com \u{00B7} 2026-11-20")
+        XCTAssertEqual(article.subtitle, "No summary yet")
+    }
+
+    func testMissingNewKeysDefault() throws {
+        let r = try XCTUnwrap(LibraryJSON.decode(ListResponse.self, from: Fixture.data("library-list-rich.json")))
+        let old = NoteRow(r.results[2])
+        XCTAssertEqual(old.source, "")
+        XCTAssertEqual(old.channel, "")
+        XCTAssertEqual(old.durationSeconds, 0)
+        XCTAssertEqual(old.detailLine, "2026-10-01")
+    }
+
+    func testDurationText() {
+        func text(_ s: Int) -> String { NoteRow(title: "t", path: "/p", durationSeconds: s).durationText }
+        XCTAssertEqual(text(0), "")
+        XCTAssertEqual(text(707), "11:47")
+        XCTAssertEqual(text(3732), "1:02:12")
+    }
+
+    func testOriginChannelForVideoHostForArticle() {
+        XCTAssertEqual(NoteRow(title: "t", path: "/p", kind: "video", channel: "unknown").origin, "")
+        XCTAssertEqual(NoteRow(title: "t", path: "/p", kind: "video", channel: "Chan").origin, "Chan")
+        XCTAssertEqual(NoteRow(title: "t", path: "/p", kind: "article", source: "https://www.site.org/x").origin, "site.org")
+        XCTAssertEqual(NoteRow(title: "t", path: "/p", kind: "article", source: "/Users/me/file.pdf").origin, "")
+    }
+
+    func testSubtitleFallsBack() {
+        var s = SearchResult()
+        s.title = "t"; s.path = "/p"; s.summary = "From the note."
+        XCTAssertEqual(NoteRow(s).subtitle, "From the note.")
+        s.line = "the matched line"
+        XCTAssertEqual(NoteRow(s).subtitle, "the matched line")
+        s.line = ""; s.summary = ""
+        XCTAssertEqual(NoteRow(s).subtitle, "No summary yet")
+    }
+
+    func testSymbolByKind() {
+        XCTAssertEqual(NoteRow(title: "t", path: "/p", kind: "video").symbolName, "play.rectangle")
+        XCTAssertEqual(NoteRow(title: "t", path: "/p", kind: "article").symbolName, "doc.text")
+        XCTAssertEqual(NoteRow(title: "t", path: "/p", kind: "").symbolName, "note.text")
+    }
+
     func testFacetsDecode() throws {
         let r = try XCTUnwrap(LibraryJSON.decode(FacetsResponse.self, from: Fixture.data("library-facets.json")))
         XCTAssertEqual(r.notes, 12)
@@ -106,5 +155,17 @@ final class LibraryModelsTests: XCTestCase {
             let data = try JSONEncoder().encode(original)
             XCTAssertEqual(try JSONDecoder().decode(AnswerResponse.self, from: data), original)
         }
+    }
+
+    func testArchiveResponseDecodesBothShapesAndGarbage() throws {
+        let ok = #"{"archived":"/kb/archive/a","note":"/kb/notes/a.md","kept":"/kb/notes/b.md","moved":["a.md"],"reindexed":true,"warnings":["x"],"extra":1}"#
+        let a = try XCTUnwrap(LibraryJSON.decode(ArchiveResponse.self, from: Data(ok.utf8)))
+        XCTAssertEqual(a.archived, "/kb/archive/a"); XCTAssertEqual(a.moved, ["a.md"]); XCTAssertTrue(a.reindexed)
+        let bad = #"{"error":"move_failed","folder":null,"moved":[],"left":["a.md"]}"#
+        let b = try XCTUnwrap(LibraryJSON.decode(ArchiveResponse.self, from: Data(bad.utf8)))
+        XCTAssertEqual(b.error, "move_failed"); XCTAssertEqual(b.left, ["a.md"]); XCTAssertNil(b.archived)
+        XCTAssertNotNil(LibraryJSON.decode(ArchiveResponse.self, from: Data("{}".utf8)))
+        let wrong = try XCTUnwrap(LibraryJSON.decode(ArchiveResponse.self, from: Data(#"{"archived":5,"moved":"x","reindexed":"y","error":[1]}"#.utf8)))
+        XCTAssertNil(wrong.archived); XCTAssertEqual(wrong.moved, []); XCTAssertFalse(wrong.reindexed)
     }
 }

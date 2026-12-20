@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Tuple
 from urllib.parse import quote
 
+from magpie import mdsafe
 from magpie.analytics import track
-from magpie.topics import BY_SLUG, TOPIC_SLUGS, TOPICS
+from magpie import topics as topics_mod
 
 INDEX_LATEST = 20
 SUMMARY_MAX = 200
@@ -31,6 +32,14 @@ INDEX_MISSION = (
     "Raise the capabilities of technical and business staff alike.\n"
     "Automation first: AI only where plain automation cannot do the job."
 )
+
+
+def index_mission() -> str:
+    """The front page's purpose paragraph: AI Corporate's fixed text, else the base's about."""
+    p = topics_mod.active()
+    if p.builtin:
+        return INDEX_MISSION
+    return " ".join(p.about.split()) or "Notes about %s." % p.name
 
 _TAIL = " — Magpie rewrites this block; write your own text above or below it -->"
 _LEGACY_TOPICS_LINE = re.compile(r"^\*\*Topics:\*\* (\[[^\]]*\]\(\.\./topics/[a-z0-9-]+\.md\)(, )?)+\s*$")
@@ -54,6 +63,8 @@ class NoteMeta(NamedTuple):
     tools: List[str] = []
     tags: List[str] = []
     baseline: str = ""
+    channel: str = ""
+    duration_seconds: int = 0
 
 
 class RebuildReport(NamedTuple):
@@ -154,6 +165,32 @@ def _one_line(text: str, limit: int = SUMMARY_MAX) -> str:
     return cut.rstrip(" ,;:.") + "…"
 
 
+def _channel(fm: Dict[str, object]) -> str:
+    raw = fm.get("channel")
+    if isinstance(raw, str) and raw.strip() and raw.strip().casefold() != "unknown":
+        return raw.strip()
+    return ""
+
+
+def _duration_seconds(fm: Dict[str, object]) -> int:
+    raw = fm.get("duration_seconds")
+    if isinstance(raw, str) and raw.strip().isdigit() and raw.strip().isascii():
+        return int(raw.strip())
+    text = fm.get("duration")
+    if not isinstance(text, str):
+        return 0
+    parts = text.strip().split(":")
+    if len(parts) not in (2, 3) or not all(p.isascii() and p.isdigit() for p in parts):
+        return 0
+    nums = [int(p) for p in parts]
+    if any(n >= 60 for n in nums[1:]):
+        return 0
+    total = 0
+    for n in nums:
+        total = total * 60 + n
+    return total
+
+
 def read_note(path) -> NoteMeta:
     p = Path(path)
     warnings: List[str] = []
@@ -175,8 +212,9 @@ def read_note(path) -> NoteMeta:
     raw = fm.get("topics")
     if isinstance(raw, str):
         raw = [raw]
+    allowed = topics_mod.active().slugs
     for t in raw if isinstance(raw, list) else []:
-        if t in TOPIC_SLUGS:
+        if t in allowed:
             if t not in topics:
                 topics.append(t)
         else:
@@ -196,7 +234,8 @@ def read_note(path) -> NoteMeta:
     return NoteMeta(title=title, source=source, kind=kind, ingested=ingested, topics=topics,
                     summary=_one_line(summary), rel_path="notes/%s" % p.name, warnings=warnings,
                     vendors=flat("vendors"), models=flat("models"), tools=flat("tools"),
-                    tags=flat("tags"), baseline=relation if isinstance(relation, str) else "")
+                    tags=flat("tags"), baseline=relation if isinstance(relation, str) else "",
+                    channel=_channel(fm), duration_seconds=_duration_seconds(fm))
 
 
 def list_notes(kb_dir) -> List[NoteMeta]:
@@ -224,7 +263,7 @@ def splice_block(existing_text: Optional[str], block_body: str, name: str,
     end = "<!-- magpie:%s:end -->" % name
     block = "%s\n%s\n%s\n" % (start, block_body.strip("\n"), end)
     if existing_text is None:
-        return "# %s\n\n%s" % (title, block)
+        return "# %s\n\n%s" % (mdsafe.escape(title), block)
     lines = existing_text.split("\n")
     starts = [i for i, l in enumerate(lines) if _marker_re(name, "start").match(l)]
     ends = [i for i, l in enumerate(lines) if _marker_re(name, "end").match(l)]
@@ -245,12 +284,8 @@ def splice_block(existing_text: Optional[str], block_body: str, name: str,
 
 # ---------------------------------------------------------------- rendering
 
-def _esc(title: str) -> str:
-    return title.replace("[", "\\[").replace("]", "\\]")
-
-
 def _link(label: str, target: str) -> str:
-    return "[%s](%s)" % (_esc(label), quote(target, safe="/"))
+    return "[%s](%s)" % (mdsafe.escape(label), quote(target, safe="/"))
 
 
 def _note_line(n: NoteMeta, prefix: str) -> str:
@@ -258,7 +293,7 @@ def _note_line(n: NoteMeta, prefix: str) -> str:
     parts = [n.ingested] if n.ingested else []
     parts.append(_link(n.title, prefix + "notes/" + file))
     if n.summary:
-        parts.append(n.summary)
+        parts.append(mdsafe.escape(n.summary))
     return "- " + " — ".join(parts)
 
 
@@ -266,8 +301,8 @@ def render_index(notes: List[NoteMeta], baseline_exists: bool, entities_exist: b
     out = ["## Where we are today", ""]
     out.append("- [Where we are today](baseline.md)" if baseline_exists
                else "- Where we are today — *not yet written*")
-    out += ["", "## What this knowledge base is for", "", INDEX_MISSION, "", "## Topics", ""]
-    for t in TOPICS:
+    out += ["", "## What this knowledge base is for", "", index_mission(), "", "## Topics", ""]
+    for t in topics_mod.active().topics:
         count = sum(1 for n in notes if t.slug in n.topics)
         out.append("- %s — %d note%s" % (_link(t.name, "topics/%s.md" % t.slug), count,
                                          "" if count == 1 else "s"))
@@ -293,10 +328,10 @@ def render_topic(topic, notes: List[NoteMeta]) -> str:
 
 
 def render_note_topics_block(topics) -> str:
-    wanted = [t for t in TOPICS if t.slug in set(topics)]
+    wanted = [t for t in topics_mod.active().topics if t.slug in set(topics)]
     out = ["## Topics", ""]
     if wanted:
-        out += ["- [%s](../topics/%s.md)" % (t.name, t.slug) for t in wanted]
+        out += ["- [%s](../topics/%s.md)" % (mdsafe.escape(t.name), t.slug) for t in wanted]
     else:
         out.append("_No topics._")
     return "\n".join(out)
@@ -445,7 +480,7 @@ def render_entities(groups, files, existing) -> str:
             if files[kind][key] in existing:
                 out.append("- %s — %s" % (_link(name, "entities/" + files[kind][key]), count))
             else:
-                out.append("- %s — %s" % (_esc(name), count))
+                out.append("- %s — %s" % (mdsafe.escape(name), count))
         out.append("")
     return "\n".join(out).rstrip("\n")
 
@@ -458,7 +493,7 @@ def render_related_block(items) -> str:
         file = r.path.split("/", 1)[1] if "/" in r.path else r.path
         bits = ["possible duplicate"] if r.duplicate else []
         if r.names:
-            bits.append("shares " + ", ".join(r.names))
+            bits.append("shares " + ", ".join(mdsafe.escape(x) for x in r.names))
         line = "- " + _link(r.title, file)
         out.append(line + (" — " + " — ".join(bits) if bits else ""))
     return "\n".join(out)
@@ -563,7 +598,7 @@ def rebuild(kb_dir, full: bool = False) -> RebuildReport:
         for n in notes:
             _put_block(kb / n.rel_path, render_note_topics_block(n.topics), "topics",
                        n.title, n.rel_path, changed, warnings)
-        for t in TOPICS:
+        for t in topics_mod.active().topics:
             _put_block(kb / "topics" / ("%s.md" % t.slug), render_topic(t, notes),
                        "generated", t.name, "topics/%s.md" % t.slug, changed, warnings)
         index_info = _refresh_index(kb, notes, full, changed, warnings)
@@ -615,7 +650,7 @@ def run_reindex(kb_dir, trigger: str, as_json: bool, stdout, stderr, full: bool 
                                  "warnings": report.warnings, "index": report.index}, ensure_ascii=False) + "\n")
     elif stdout is not None:
         stdout.write("Rebuilt index and %d topic pages from %d notes (%d files changed)\n"
-                     % (len(TOPICS), report.notes, len(report.changed)))
+                     % (len(topics_mod.active().topics), report.notes, len(report.changed)))
     for w in report.warnings:
         stderr.write("warning: %s\n" % w)
     return 0
