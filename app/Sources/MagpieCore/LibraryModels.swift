@@ -26,13 +26,20 @@ public struct SearchResult: Decodable, Equatable {
     public var hits = 0
     public var score: Double?
     public var topics: [String] = []
+    public var summary = "", source = "", channel = ""
+    public var durationSeconds = 0
     public init() {}
-    enum CodingKeys: String, CodingKey { case title, path, hits, line, score, ingested, kind, topics }
+    enum CodingKeys: String, CodingKey {
+        case title, path, hits, line, score, ingested, kind, topics, summary, source, channel
+        case durationSeconds = "duration_seconds"
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = c.lenient(.title, ""); path = c.lenient(.path, ""); line = c.lenient(.line, "")
         ingested = c.lenient(.ingested, ""); kind = c.lenient(.kind, "")
         hits = c.lenient(.hits, 0); score = c.optionalLenient(.score); topics = c.lenient(.topics, [])
+        summary = c.lenient(.summary, ""); source = c.lenient(.source, ""); channel = c.lenient(.channel, "")
+        durationSeconds = c.lenient(.durationSeconds, 0)
     }
 }
 
@@ -50,13 +57,19 @@ public struct SearchResponse: Decodable, Equatable {
 public struct ListResult: Decodable, Equatable {
     public var title = "", path = "", ingested = "", kind = "", summary = "", baseline = ""
     public var topics: [String] = [], vendors: [String] = [], models: [String] = [], tools: [String] = [], tags: [String] = []
-    enum CodingKeys: String, CodingKey { case title, path, ingested, kind, summary, topics, vendors, models, tools, tags, baseline }
+    public var source = "", channel = ""
+    public var durationSeconds = 0
+    enum CodingKeys: String, CodingKey {
+        case title, path, ingested, kind, summary, topics, vendors, models, tools, tags, baseline, source, channel
+        case durationSeconds = "duration_seconds"
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         title = c.lenient(.title, ""); path = c.lenient(.path, ""); ingested = c.lenient(.ingested, "")
         kind = c.lenient(.kind, ""); summary = c.lenient(.summary, ""); baseline = c.lenient(.baseline, "")
         topics = c.lenient(.topics, []); vendors = c.lenient(.vendors, []); models = c.lenient(.models, [])
         tools = c.lenient(.tools, []); tags = c.lenient(.tags, [])
+        source = c.lenient(.source, ""); channel = c.lenient(.channel, ""); durationSeconds = c.lenient(.durationSeconds, 0)
     }
 }
 
@@ -80,18 +93,71 @@ public struct NoteRow: Equatable, Identifiable {
     public var kind: String
     public var summary: String
     public var topics: [String]
+    public var source: String
+    public var channel: String
+    public var durationSeconds: Int
     public var id: String { path }
 
-    public init(title: String, path: String, ingested: String = "", kind: String = "", summary: String = "", topics: [String] = []) {
+    public init(title: String, path: String, ingested: String = "", kind: String = "", summary: String = "",
+                topics: [String] = [], source: String = "", channel: String = "", durationSeconds: Int = 0) {
         self.title = title; self.path = path; self.ingested = ingested; self.kind = kind
         self.summary = summary; self.topics = topics
+        self.source = source; self.channel = channel; self.durationSeconds = durationSeconds
     }
     public init(_ r: SearchResult) {
-        self.init(title: r.title, path: r.path, ingested: r.ingested, kind: r.kind, summary: r.line, topics: r.topics)
+        self.init(title: r.title, path: r.path, ingested: r.ingested, kind: r.kind,
+                  summary: r.line.isEmpty ? r.summary : r.line, topics: r.topics,
+                  source: r.source, channel: r.channel, durationSeconds: r.durationSeconds)
     }
     public init(_ r: ListResult) {
-        self.init(title: r.title, path: r.path, ingested: r.ingested, kind: r.kind, summary: r.summary, topics: r.topics)
+        self.init(title: r.title, path: r.path, ingested: r.ingested, kind: r.kind, summary: r.summary,
+                  topics: r.topics, source: r.source, channel: r.channel, durationSeconds: r.durationSeconds)
     }
+
+    /// `11:47` or `1:02:12`; empty when the length is not known.
+    public var durationText: String {
+        guard durationSeconds > 0 else { return "" }
+        let h = durationSeconds / 3600, m = (durationSeconds % 3600) / 60, sec = durationSeconds % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+    }
+
+    /// The site of an article's link; nothing for a file path or anything that is not http(s).
+    public var host: String {
+        guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", var host = url.host, !host.isEmpty else { return "" }
+        if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
+        return host
+    }
+
+    /// Where it came from: a video's channel, an article's site.
+    public var origin: String {
+        switch kind {
+        case "video": return channel.caseInsensitiveCompare("unknown") == .orderedSame ? "" : channel
+        case "article": return host
+        default: return ""
+        }
+    }
+
+    public var hasSummary: Bool { !summary.isEmpty }
+    /// The line under the title: the summary, or a stand-in so no row has a gap.
+    public var subtitle: String { hasSummary ? summary : "No summary yet" }
+    public var detailLine: String { [durationText, origin, ingested].filter { !$0.isEmpty }.joined(separator: " \u{00B7} ") }
+
+    public var symbolName: String {
+        switch kind {
+        case "video": return "play.rectangle"
+        case "article": return "doc.text"
+        default: return "note.text"
+        }
+    }
+    public var kindLabel: String {
+        switch kind {
+        case "video": return "Video"
+        case "article": return "Article"
+        default: return "Note"
+        }
+    }
+
     /// What the window shows when a note has no title of its own.
     public var displayTitle: String {
         title.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : title

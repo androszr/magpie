@@ -107,7 +107,7 @@ final class LibraryCommandTests: XCTestCase {
     }
 
     func testEveryBuilderPutsTheBaseRightAfterTheCommandWord() {
-        let f = LibraryFilters(kind: "video")
+        let f = LibraryFilters(kind: ["video"])
         let all: [[String]] = [
             LibraryArguments.search(words: ["-a"], filters: f, base: "cooking"),
             LibraryArguments.list(filters: f, offset: 200, base: "cooking"),

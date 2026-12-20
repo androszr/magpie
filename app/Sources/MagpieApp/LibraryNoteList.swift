@@ -26,6 +26,20 @@ struct LibraryNoteList: View {
                 .strokeBorder(searchFocused ? Signal.accent : Signal.line, lineWidth: 1))
             .padding(Signal.Space.sm)
             Rectangle().fill(Signal.line).frame(height: 1)
+            HStack(spacing: Signal.Space.sm) {
+                Picker("Sort", selection: Binding(get: { library.sort }, set: { library.setSort($0) })) {
+                    ForEach(LibrarySort.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+                .disabled(!library.sortApplies)
+                if !library.sortApplies {
+                    Text("Best match first while searching").font(Signal.prose(11)).foregroundStyle(Signal.muted)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, Signal.Space.sm).padding(.vertical, 4)
+            Rectangle().fill(Signal.line).frame(height: 1)
             if let note = library.simpleSearchNote {
                 Text(note).font(Signal.prose(11)).foregroundStyle(Signal.muted).padding(.vertical, 4)
             }
@@ -92,15 +106,24 @@ struct LibraryNoteList: View {
     private func rowButton(_ row: NoteRow) -> some View {
         let selected = row.path == library.selectedPath
         return Button { library.select(row) } label: {
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
                 Rectangle().fill(selected ? Signal.accent : Color.clear).frame(width: 2)
+                Image(systemName: row.symbolName)
+                    .foregroundStyle(Signal.subtle)
+                    .frame(width: 18)
+                    .padding(.leading, Signal.Space.sm)
+                    .padding(.top, 7)
+                    .accessibilityLabel(row.kindLabel)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(highlighted(row.displayTitle, terms: library.highlightTerms)).font(Signal.prose(13, weight: .semibold)).foregroundStyle(Signal.text).lineLimit(2)
-                    if !row.summary.isEmpty {
+                    if row.hasSummary {
                         Text(highlighted(row.summary, terms: library.highlightTerms)).font(Signal.prose(12)).foregroundStyle(Signal.muted).lineLimit(2)
+                    } else {
+                        Text(row.subtitle).font(Signal.prose(12)).italic().foregroundStyle(Signal.subtle).lineLimit(1)
                     }
-                    Text([row.ingested, row.kind].filter { !$0.isEmpty }.joined(separator: "  "))
-                        .font(Signal.mono(10)).foregroundStyle(Signal.subtle)
+                    if !row.detailLine.isEmpty {
+                        Text(row.detailLine).font(Signal.mono(10)).foregroundStyle(Signal.subtle).lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, Signal.Space.sm)
                 .padding(.vertical, 6)

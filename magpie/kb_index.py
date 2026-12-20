@@ -63,6 +63,8 @@ class NoteMeta(NamedTuple):
     tools: List[str] = []
     tags: List[str] = []
     baseline: str = ""
+    channel: str = ""
+    duration_seconds: int = 0
 
 
 class RebuildReport(NamedTuple):
@@ -163,6 +165,32 @@ def _one_line(text: str, limit: int = SUMMARY_MAX) -> str:
     return cut.rstrip(" ,;:.") + "…"
 
 
+def _channel(fm: Dict[str, object]) -> str:
+    raw = fm.get("channel")
+    if isinstance(raw, str) and raw.strip() and raw.strip().casefold() != "unknown":
+        return raw.strip()
+    return ""
+
+
+def _duration_seconds(fm: Dict[str, object]) -> int:
+    raw = fm.get("duration_seconds")
+    if isinstance(raw, str) and raw.strip().isdigit() and raw.strip().isascii():
+        return int(raw.strip())
+    text = fm.get("duration")
+    if not isinstance(text, str):
+        return 0
+    parts = text.strip().split(":")
+    if len(parts) not in (2, 3) or not all(p.isascii() and p.isdigit() for p in parts):
+        return 0
+    nums = [int(p) for p in parts]
+    if any(n >= 60 for n in nums[1:]):
+        return 0
+    total = 0
+    for n in nums:
+        total = total * 60 + n
+    return total
+
+
 def read_note(path) -> NoteMeta:
     p = Path(path)
     warnings: List[str] = []
@@ -206,7 +234,8 @@ def read_note(path) -> NoteMeta:
     return NoteMeta(title=title, source=source, kind=kind, ingested=ingested, topics=topics,
                     summary=_one_line(summary), rel_path="notes/%s" % p.name, warnings=warnings,
                     vendors=flat("vendors"), models=flat("models"), tools=flat("tools"),
-                    tags=flat("tags"), baseline=relation if isinstance(relation, str) else "")
+                    tags=flat("tags"), baseline=relation if isinstance(relation, str) else "",
+                    channel=_channel(fm), duration_seconds=_duration_seconds(fm))
 
 
 def list_notes(kb_dir) -> List[NoteMeta]:

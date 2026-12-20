@@ -504,8 +504,10 @@ first, each ordered by bm25 with title 8, names 6, summary 4, body 1.
 `magpie search <terms...> [--topic T] [--kind K] [--vendor V] [--model M] [--tool X]
 [--tag G] [--baseline new|confirms|extends|contradicts|unrelated] [--since YYYY-MM-DD]
 [--limit N] [--kb DIR] [--json]`. `--json`: `{"terms", "backend", "results":
-[{"title", "path", "hits", "line", "score", "ingested", "kind", "topics"}]}`
-(`score` is `null` under `scan`). Exit 0 with results, 1 none, 2 usage
+[{"title", "path", "hits", "line", "score", "ingested", "kind", "topics", "summary",
+"source", "channel", "duration_seconds"}]}` (`score` is `null` under `scan`; `channel`
+is `""` and `duration_seconds` `0` when a note has none). Every filter flag may be
+repeated: any of one filter's values matches, every filter given must match. Exit 0 with results, 1 none, 2 usage
 (including a malformed `--since`).
 
 `magpie related NOTE [--limit N] [--kb DIR] [--json]` (NOTE is a path or a
@@ -515,10 +517,12 @@ rare facts counting more; the same source link is `duplicate: true` and first.
 "duplicate"}]}`. Exit 0 with results, 1 none or index unavailable
 (`{"error": "index_unavailable"}`), 2 usage or unknown note.
 
-`magpie list [filters as search] [--limit N] [--offset N] [--kb DIR] [--json]`:
-newest first; `{"backend", "total", "results": [{"title", "path", "ingested",
-"kind", "summary", "topics", "vendors", "models", "tools", "tags",
-"baseline"}]}`. `magpie facets [--kb DIR] [--json]`: `{"backend", "notes",
+`magpie list [filters as search] [--sort newest|oldest|longest|title] [--limit N]
+[--offset N] [--kb DIR] [--json]`: newest first unless `--sort` says otherwise
+(`oldest`; `longest` puts notes of unknown length last; `title` ignores case and
+accents; sorting happens before `--limit`/`--offset`); `{"backend", "total",
+"results": [{"title", "path", "ingested", "kind", "summary", "topics", "vendors",
+"models", "tools", "tags", "baseline", "source", "channel", "duration_seconds"}]}`. `magpie facets [--kb DIR] [--json]`: `{"backend", "notes",
 "topics": [{"slug", "name", "count"}], "kinds": [{"value", "count"}],
 "vendors" | "models" | "tools" | "tags": [{"name", "count"}], "baseline":
 [{"value", "count"}], "months": [{"month", "count"}]}`. Both work under `scan`.

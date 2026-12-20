@@ -19,14 +19,16 @@ struct LibrarySidebar: View {
                 ForEach(sections, id: \.facet) { section in
                     let items = library.facets.facets(for: section.facet)
                     if !items.isEmpty {
+                        let expanded = library.expandedFacets.contains(section.facet)
+                        let slice = FacetVisibility.slice(items, selected: library.filters[section.facet], expanded: expanded)
                         VStack(alignment: .leading, spacing: 2) {
                             LibrarySectionTitle(text: section.title)
                                 .padding(.horizontal, Signal.Space.sm)
                                 .padding(.bottom, 2)
-                            ForEach(items) { item in
-                                let on = library.filters[section.facet] == item.value
+                            ForEach(slice.shown) { item in
+                                let on = library.filters.contains(section.facet, item.value)
                                 Button {
-                                    library.setFilter(section.facet, on ? nil : item.value)
+                                    library.toggleFilter(section.facet, item.value)
                                 } label: {
                                     HStack(spacing: Signal.Space.sm) {
                                         Image(systemName: on ? "checkmark.square.fill" : "square")
@@ -41,6 +43,17 @@ struct LibrarySidebar: View {
                                 }
                                 .buttonStyle(.plain)
                                 .quietHover()
+                            }
+                            if slice.hiddenCount > 0 {
+                                Button("Show \(slice.hiddenCount) more") {
+                                    library.toggleExpanded(section.facet, hiddenCount: slice.hiddenCount)
+                                }
+                                .buttonStyle(SignalButton(variant: .quiet, size: 11))
+                                .padding(.horizontal, Signal.Space.sm)
+                            } else if expanded && items.count > FacetVisibility.defaultLimit {
+                                Button("Show fewer") { library.toggleExpanded(section.facet) }
+                                    .buttonStyle(SignalButton(variant: .quiet, size: 11))
+                                    .padding(.horizontal, Signal.Space.sm)
                             }
                         }
                     }

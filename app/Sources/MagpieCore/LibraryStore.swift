@@ -70,6 +70,9 @@ public enum ArchiveState: Equatable {
 public final class LibraryStore: ObservableObject {
     @Published public var query = "" { didSet { if query != oldValue { scheduleListing() } } }
     @Published public private(set) var filters = LibraryFilters()
+    @Published public private(set) var sort: LibrarySort = .newest
+    /// Filter sections whose "more" is open. Not saved.
+    @Published public private(set) var expandedFacets: Set<String> = []
     @Published public private(set) var rows: [NoteRow] = []
     @Published public private(set) var total = 0
     @Published public private(set) var listState: ListState = .idle
@@ -128,6 +131,7 @@ public final class LibraryStore: ObservableObject {
     private var currentKind = "other"
 
     nonisolated static let filtersKey = "libraryFilters"
+    nonisolated static let sortKey = "librarySort"
     nonisolated static let maxDocumentBytes = 2_000_000
 
     public init(
@@ -159,6 +163,7 @@ public final class LibraryStore: ObservableObject {
         if let data = defaults?.data(forKey: Self.filtersKey), let saved = try? JSONDecoder().decode(LibraryFilters.self, from: data) {
             self.filters = saved
         }
+        self.sort = LibrarySort.decode(defaults?.string(forKey: Self.sortKey))
     }
 
     nonisolated public static func defaultRead(_ path: String) -> String? {
@@ -259,20 +264,62 @@ public final class LibraryStore: ObservableObject {
 
     // MARK: listing
 
+    /// A link inside a note: the facet becomes exactly this one value (nil clears it).
     public func setFilter(_ facet: String, _ value: String?) {
         var next = filters
-        next[facet] = value
+        next[facet] = value.map { [$0] } ?? []
         guard next != filters else { return }
         filters = next
-        if let data = try? JSONEncoder().encode(next) { defaults?.set(data, forKey: Self.filtersKey) }
-        if next[facet] != nil { track("library_filter_used", ["facet": .string(facet)]) }
+        saveFilters()
+        if !next[facet].isEmpty {
+            track("library_filter_used", ["facet": .string(facet), "values_in_facet": .int(next[facet].count)])
+        }
         scheduleListing()
+    }
+
+    /// A tick in the side column: adds the value to its facet, or removes it.
+    public func toggleFilter(_ facet: String, _ value: String) {
+        var next = filters
+        next.toggle(facet, value)
+        guard next != filters else { return }
+        let added = next.contains(facet, value)
+        filters = next
+        saveFilters()
+        if added {
+            track("library_filter_used", ["facet": .string(facet), "values_in_facet": .int(next[facet].count)])
+        }
+        scheduleListing()
+    }
+
+    private func saveFilters() {
+        if let data = try? JSONEncoder().encode(filters) { defaults?.set(data, forKey: Self.filtersKey) }
+    }
+
+    /// The sort only orders the plain list; a search stays best match first.
+    public var sortApplies: Bool { query.split(whereSeparator: { $0.isWhitespace }).isEmpty }
+
+    public func setSort(_ next: LibrarySort) {
+        guard next != sort else { return }
+        sort = next
+        defaults?.set(next.rawValue, forKey: Self.sortKey)
+        track("library_sorted", ["sort": .string(next.rawValue)])
+        scheduleListing(immediate: true)
+    }
+
+    /// "Show N more" / "Show fewer" in one filter section.
+    public func toggleExpanded(_ facet: String, hiddenCount: Int = 0) {
+        if expandedFacets.contains(facet) {
+            expandedFacets.remove(facet)
+        } else {
+            expandedFacets.insert(facet)
+            track("library_facet_expanded", ["facet": .string(facet), "hidden_count": .int(hiddenCount)])
+        }
     }
 
     public func clearFilters() {
         guard !filters.isEmpty else { return }
         filters = LibraryFilters()
-        if let data = try? JSONEncoder().encode(filters) { defaults?.set(data, forKey: Self.filtersKey) }
+        saveFilters()
         scheduleListing()
     }
 
@@ -309,7 +356,7 @@ public final class LibraryStore: ObservableObject {
         let searching = !words.isEmpty
         let arguments = searching
             ? LibraryArguments.search(words: words, filters: filters, base: baseId)
-            : LibraryArguments.list(filters: filters, base: baseId)
+            : LibraryArguments.list(filters: filters, sort: sort, base: baseId)
         do {
             let out = try await runner.run(arguments)
             guard generation == listingGeneration else { return }
@@ -343,7 +390,7 @@ public final class LibraryStore: ObservableObject {
     public func loadMore() {
         guard canLoadMore, !loadingMore else { return }
         let generation = listingGeneration
-        let arguments = LibraryArguments.list(filters: filters, offset: rows.count, base: baseId)
+        let arguments = LibraryArguments.list(filters: filters, sort: sort, offset: rows.count, base: baseId)
         loadingMore = true
         listingTask = Task { [weak self] in
             guard let self else { return }

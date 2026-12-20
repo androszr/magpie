@@ -44,7 +44,7 @@ struct LibraryAskView: View {
 
     private var digestMenu: some View {
         Menu {
-            if let topic = library.filters.topic {
+            if library.filters.topic.count == 1, let topic = library.filters.topic.first {
                 Button("By the selected topic (\(topic))") { library.digest(.topic(topic)) }
             }
             Button("Since the start of this month") { library.digest(.thisMonth) }
