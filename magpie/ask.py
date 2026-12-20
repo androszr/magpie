@@ -45,6 +45,7 @@ MARKERS = ("<<<QUESTION_START>>>", "<<<QUESTION_END>>>", "<<<SOURCES_START>>>", 
 MESSAGES = {
     "nothing_retrieved": "The notes hold nothing that matches that.",
     "claude_failed": "Claude could not be reached or did not answer.",
+    "claude_limit": "Claude's usage limit is reached; try again after it resets.",
     "invalid_output": "Claude's answer could not be read, even after a second try.",
     "nothing_cited": "No statement in the answer could be tied to a note.",
 }
@@ -436,8 +437,8 @@ def _ask_claude(claude, instructions: str, question: str, sources: List[Source],
         with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
             try:
                 res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
-            except ClaudeError:
-                raise AskError("claude_failed", warnings=warnings)
+            except ClaudeError as e:
+                raise AskError("claude_limit" if e.reason == "limit" else "claude_failed", warnings=warnings)
         try:
             answer = validate(extract_json(res.text), issued, max_paragraphs=max_paragraphs,
                               min_sources=min_sources)

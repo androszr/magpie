@@ -131,6 +131,30 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(self.reason(completed(json.dumps({"is_error": True, "result": "x"}))),
                          "is_error")
 
+    def test_usage_limit_is_its_own_reason(self):
+        limit = "You've hit your 5-hour limit \u00b7 resets 6:10pm (Europe/Warsaw)"
+        self.assertEqual(self.reason(completed(json.dumps({"type": "result", "is_error": True, "result": limit}))),
+                         "limit")
+        self.assertEqual(self.reason(completed(json.dumps({"is_error": True, "result": limit}), 1)), "limit")
+        self.assertEqual(self.reason(completed(json.dumps({"is_error": True, "result": "x",
+                                                           "api_error_status": 429}))), "limit")
+        self.assertEqual(self.reason(completed(json.dumps({"is_error": True, "result": "Claude AI usage limit reached"}))),
+                         "limit")
+        self.assertEqual(self.reason(completed(json.dumps({"is_error": True, "result": "API Error: overloaded"}))),
+                         "is_error")
+        self.assertEqual(self.reason(completed("not json", 1)), "exit_nonzero")
+        # not marked as an error: words about limits are just words
+        self.assertEqual(self.reason(completed(json.dumps({"is_error": False, "result": "a rate limit talk"}), 1)),
+                         "exit_nonzero")
+
+    def test_a_plain_text_limit_refusal_is_limit(self):
+        limit = "You've hit your 5-hour limit \u00b7 resets 6:10pm (Europe/Warsaw)"
+        self.assertEqual(self.reason(completed(limit, 1)), "limit")
+        self.assertEqual(self.reason(completed("", 1, "Error: Claude usage limit reached.")), "limit")
+        self.assertEqual(self.reason(completed("", 1, "Error: rate limit")), "exit_nonzero")   # never bare
+        self.assertEqual(self.reason(completed(limit, 0)), "bad_output")   # exit 0 is not a refusal
+        self.assertIn("limit", __import__("magpie.claude", fromlist=["REASONS"]).REASONS)
+
 
 class ExtractJsonTests(unittest.TestCase):
     def test_plain(self):

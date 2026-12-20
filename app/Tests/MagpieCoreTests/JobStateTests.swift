@@ -6,6 +6,12 @@ final class JobStateTests: XCTestCase {
         XCTAssertEqual(FailureReason(code: "unknown_base").plainText, "Failed: that knowledge base is no longer listed")
     }
 
+    func testClaudeLimitFailureSaysToRetryAfterTheReset() {
+        XCTAssertEqual(FailureReason(code: "claude_limit").plainText,
+                       "Failed: Claude usage limit reached \u{2014} retry after it resets")
+        XCTAssertEqual(FailureReason(code: "claude_failed").plainText, "Failed: Claude could not read it")
+    }
+
     func testArticleOkSucceeds() {
         let job = replay("article-ok.jsonl", exit: 0)
         XCTAssertEqual(job.state, .succeeded(notePath: "/tmp/kb/notes/2026-12-19-an-article.md", kind: "article", warnings: []))

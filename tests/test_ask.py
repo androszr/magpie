@@ -259,6 +259,13 @@ class ValidateTests(AskCase):
         self.assertEqual(o.error, "claude_failed")
         self.assertEqual(len(fake.calls), 1)
 
+    def test_usage_limit_is_claude_limit(self):
+        fake = FakeClaude(ClaudeError("limit"))
+        o = self.run_ask(fake)
+        self.assertEqual(o.error, "claude_limit")
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(ask.MESSAGES["claude_limit"], "Claude's usage limit is reached; try again after it resets.")
+
 
 class DigestTests(AskCase):
     def digest(self, claude, **kw):

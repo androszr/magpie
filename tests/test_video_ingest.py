@@ -13,7 +13,7 @@ from unittest import mock
 
 from magpie import cli, ingest, kb, kb_index, tools, transcribe as tr, video
 from magpie.claude import ClaudeError
-from tests.fakes import FakeClaude, completed
+from tests.fakes import FakeClaude, FakeOcr, completed
 from tests.test_mdsafe import P, assert_inert
 
 FIX = Path(__file__).parent / "fixtures" / "video"
@@ -232,6 +232,72 @@ class HappyPathTests(Base):
         b, *_ = self.run_video()
         self.assertNotEqual(a.note_path, b.note_path)
         self.assertEqual(len(kb_index.list_notes(self.kb)), 2)
+
+
+
+class OcrReaderTests(Base):
+    """The Mac reads the slides: a FakeOcr through the ingest's `ocr=` seam."""
+
+    def test_ocr_reader_means_one_claude_call(self):
+        res, _, claude, _ = self.run_video(ocr=FakeOcr())
+        self.assertEqual(res.status, "ok")
+        self.assertEqual([c["kind"] for c in claude.calls], ["final"])
+        side = Path(res.note_path).with_name(Path(res.note_path).stem + ".transcript.md").read_text()
+        on_screen = side.split("## On screen")[1]
+        self.assertIn("f_0002.jpg \u2014 Title of f_0002.jpg: First point on f_0002.jpg", on_screen)
+        self.assertIn("pictures (0 with no text, 0 repeats), read on this Mac", self.note_text(res))
+        ev = [e for e in self.tracked() if e["event"] == "video_ingested"][0]
+        self.assertEqual((ev["slide_reader"], ev["slide_calls"], ev["ocr_unavailable"], ev["slides_blank"],
+                          ev["slides_collapsed"]), ("ocr", 0, "none", 0, 0))
+        self.assertLessEqual(ev["look_frames"], 48)
+        self.assertIsInstance(ev["ocr_ms"], int)
+
+    def test_all_blank_ocr_record_still_files(self):
+        names = ["f_%04d.jpg" % i for i in range(1, 5)]
+        res, _, claude, _ = self.run_video(ocr=FakeOcr({n: [] for n in names}))
+        self.assertEqual(res.status, "ok")
+        final = claude.calls[-1]
+        self.assertEqual([c["kind"] for c in claude.calls], ["final"])
+        self.assertIn("f_0001.jpg (00:00) \u2014 no text on screen", final["prompt"])
+        self.assertNotIn("(no slide record was made:", final["prompt"])
+        self.assertEqual((len(final["add_dirs"]), final["no_tools"]), (1, False))   # the look list offers them
+        self.assertIn("Pictures to open with the Read tool", final["prompt"])
+        ev = [e for e in self.tracked() if e["event"] == "video_ingested"][0]
+        self.assertEqual((ev["slides_blank"], ev["look_frames"]), (4, 1))   # one run of blank pictures: its first
+
+    def test_ocr_unavailable_reads_with_claude(self):
+        res, _, claude, _ = self.run_video(ocr=FakeOcr(error="run_failed"))
+        self.assertEqual(res.status, "ok")
+        self.assertEqual([c["kind"] for c in claude.calls], ["slides", "final"])
+        self.assertIn("slides_read_by_claude", res.warnings)
+        text = self.note_text(res)
+        self.assertIn(video.WARNING_WORDS["slides_read_by_claude"], text)
+        self.assertIn("read by Claude", text)
+        ev = [e for e in self.tracked() if e["event"] == "video_ingested"][0]
+        self.assertEqual((ev["slide_reader"], ev["ocr_unavailable"], ev["slide_calls"]), ("claude", "run_failed", 1))
+
+    def test_frame_count_unchanged(self):
+        self.run_video()
+        self.run_video(ocr=FakeOcr())
+        evs = [e for e in self.tracked() if e["event"] == "video_ingested"]
+        self.assertEqual([(e["frames_count"], e["frames_cut"]) for e in evs], [(4, 4), (4, 4)])
+        self.assertEqual([e["slide_reader"] for e in evs], ["claude", "ocr"])
+
+    def test_a_usage_limit_while_reading_slides_fails_the_ingest_as_claude_limit(self):
+        claude = FakeClaude(UNDERSTANDING, slide_responses=[ClaudeError("limit")])
+        res, _, claude, _ = self.run_video(claude=claude)
+        self.assertEqual((res.status, res.error), ("failed", "claude_limit"))
+        self.assertEqual([c["kind"] for c in claude.calls], ["slides"])
+        ev = [e for e in self.tracked() if e["event"] == "video_ingest_failed"][0]
+        self.assertEqual((ev["reason"], ev["stage"]), ("claude_limit", "understanding"))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_default_reader_is_off_in_tests(self):
+        res, _, claude, _ = self.run_video()
+        self.assertEqual([c["kind"] for c in claude.calls], ["slides", "final"])
+        self.assertNotIn("slides_read_by_claude", res.warnings)
+        ev = [e for e in self.tracked() if e["event"] == "video_ingested"][0]
+        self.assertEqual(ev["ocr_unavailable"], "disabled")
 
 
 class ConcurrentWriteTests(Base):

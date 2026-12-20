@@ -2,8 +2,9 @@
 
 probe -> transcribing -> cutting_frames -> understanding -> filing. ffmpeg and
 MacWhisper's `mw` do the transcribing and frame-cutting; Claude only
-understands: it reads the key-frame pictures in batches (Read only) and writes the slides
-down, then writes the note from that record with no tools.
+understands. The Mac reads the words on every key frame itself (Apple Vision, `slide_ocr`) and
+code writes the slide record; Claude writes the note from that record and may open a few diagram
+pictures. Only when the Mac cannot read them does Claude read the pictures in batches (Read only).
 Nothing leaves the Mac except what the Mac's own Claude CLI sends.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from magpie import frames as frames_mod
-from magpie import entities, kb, kb_index, toolpath, tools, transcribe as tr, understand as understand_mod
+from magpie import entities, kb, kb_index, slide_ocr, toolpath, tools, transcribe as tr, understand as understand_mod
 from magpie.analytics import track
 from magpie.claude import SubprocessClaude
 from magpie.progress import Result
@@ -40,7 +41,9 @@ WARNING_WORDS = {
                          "the full record is on the transcript page"),
     "frames_thinned": ("the video changed more often than %d pictures allow: backup pictures "
                        "were dropped first"),
+    "slides_read_by_claude": "the Mac could not read the slides itself, so Claude read the pictures",
 }
+READ_BY = {"ocr": "on this Mac", "claude": "by Claude", "none": "\u2014"}
 
 
 class Prepared(NamedTuple):
@@ -51,6 +54,8 @@ class Prepared(NamedTuple):
     frames_dir: str
     duration: float
     slides: Tuple = ()  # understand.SlideEntry per picture that was written down
+    slides_blank: Tuple = ()  # pictures with no text on screen
+    slide_reader: str = ""    # ocr | claude | none
 
 
 class VideoError(Exception):
@@ -133,10 +138,11 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
                  extra_front_matter: Optional[Dict[str, Any]] = None,
                  extra_details: Optional[List[str]] = None,
                  on_prepared: Optional[Callable] = None,
-                 reuse_note: Optional[str] = None) -> Result:
+                 reuse_note: Optional[str] = None, ocr=None) -> Result:
     """on_prepared(Prepared, note_path) runs while the frames folder still exists, after
     the note is filed. reuse_note (an existing note's path) skips understanding and
-    filing: the transcript and frames are still prepared for on_prepared."""
+    filing: the transcript and frames are still prepared for on_prepared. ocr: the slide reader
+    (default slide_ocr.VisionReader(); a test passes a fake)."""
     started = time.time()
     metadata = metadata or {}
     runner = runner or tools.quiet_runner
@@ -221,26 +227,36 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         if cut_count > len(frame_list):
             warnings.append("frames_thinned")
         # -- every picture is read and its slide written down, before anything else uses them
-        slide_read = understand_mod.SlideRead([], 0, [], [])
+        slide_read = understand_mod.SlideRead([], 0, [], [], reader="none")
         if frame_list:
             stage = "understanding"
-            slide_read = understand_mod.read_slides([(f.name, f.t) for f in frame_list], frames_dir,
-                                                    segments, claude=claude, progress=emitter)
+            reader = ocr if ocr is not None else slide_ocr.VisionReader()
+            try:
+                slide_read = understand_mod.read_slides([(f.name, f.t) for f in frame_list], frames_dir,
+                                                        segments, claude=claude, progress=emitter, ocr=reader)
+            except understand_mod.UnderstandError as e:
+                return fail(e.reason)
             warnings.extend(w for w in slide_read.warnings if w not in warnings)
         slides = tuple(slide_read.entries)
+        # The Mac's record counts even when every picture had no words (a podcast).
+        record_made = slide_read.reader == "ocr" or bool(slides)
         if reuse_note:
             if on_prepared:
-                on_prepared(Prepared(segments, frame_list, frames_dir, info.duration, slides), reuse_note)
+                on_prepared(Prepared(segments, frame_list, frames_dir, info.duration, slides,
+                                     tuple(slide_read.blank), slide_read.reader), reuse_note)
             emitter.progress("done", str(reuse_note))
             return Result("ok", note_path=str(reuse_note), kind=KIND, warnings=warnings,
                           title=kb_index.read_note(reuse_note).title)
 
         # -- understanding
         stage = "understanding"
-        # With a slide record the final pass reads that record, no pictures; without one
-        # (every batch failed) it opens at most LOOK_FRAMES pictures itself.
-        offered_frames = frame_list if slides else frames_mod.look_frames(frame_list)
+        # With a slide record the final pass reads that record and opens only the record's look
+        # list (diagram-like or text-poor pictures, at most LOOK_FRAMES); without one (every batch
+        # failed) it opens at most LOOK_FRAMES pictures itself.
+        offered_frames = frame_list if record_made else frames_mod.look_frames(frame_list)
         offered = [(f.name, tr.fmt_time(f.t)) for f in offered_frames]
+        look_count = (len(understand_mod.look_names(offered, slide_read.look)) if record_made
+                      else len(offered))
         emitter.progress("understanding", "reading the words and looking at %d frames" % len(offered))
         meta = {"title": metadata.get("title") or Path(video).stem,
                 "channel": metadata.get("channel"), "published": metadata.get("published"),
@@ -251,9 +267,10 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             context, chunk_count, more = _context(segments, claude, description, emitter, after)
             warnings.extend(more)
             u = understand_mod.understand_video(
-                context, meta, offered, frames_dir, claude=claude, slides=slides or None,
+                context, meta, offered, frames_dir, claude=claude, slides=slides if record_made else None,
                 known_names=entities.known_names(kb_dir),
-                baseline_text=entities.read_baseline(kb_dir))
+                baseline_text=entities.read_baseline(kb_dir), blank=slide_read.blank,
+                repeats=slide_read.repeats, chrome=slide_read.chrome, look=slide_read.look)
         except understand_mod.UnderstandError as e:
             return fail(e.reason)
         warnings.extend(w for w in u.warnings if w not in warnings)
@@ -275,7 +292,7 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
             thumbs={n: os.path.join(frames_dir, n) for n in made},
             frames=[(tr.fmt_time(f.t, hours), f.name) for f in frame_list if f.name in set(made)],
             transcript=tr.render_transcript(segments) if segments else None,
-            slides=understand_mod.render_slide_record(slides, hours) or None)
+            slides=understand_mod.render_slide_record(slides, hours, chrome=slide_read.chrome) or None)
         source = str(metadata.get("source") or "file://" + video)
         details = ["Source: %s" % source]
         if metadata.get("channel"):
@@ -287,7 +304,9 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         details.extend(str(d) for d in (extra_details or []))
         details.append("Looked at %d of %d key frames (%d cut, cap %d), %d described"
                        % (len(offered), len(frame_list), cut_count, cap, len(observations)))
-        details.append("Slides written down: %d of %d pictures" % (len(slides), len(frame_list)))
+        details.append("Slides written down: %d of %d pictures (%d with no text, %d repeats), read %s"
+                       % (len(slides), len(frame_list), len(slide_read.blank), len(slide_read.repeats),
+                          READ_BY.get(slide_read.reader, READ_BY["none"])))
         details.append("Words from: %s" % {"mw": "local transcription", "captions": "the video's captions",
                                            "none": "nothing (no spoken words found)"}[source_of])
         if chunk_count > 1:
@@ -311,7 +330,8 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         except (OSError, ValueError):
             return fail("kb_write_failed")
         if on_prepared:
-            on_prepared(Prepared(segments, frame_list, frames_dir, info.duration, slides), str(path))
+            on_prepared(Prepared(segments, frame_list, frames_dir, info.duration, slides,
+                                 tuple(slide_read.blank), slide_read.reader), str(path))
     except Exception:
         track("video_ingest_failed", {"reason": "internal", "stage": stage})
         raise
@@ -325,7 +345,10 @@ def ingest_video(video_path, *, kb_dir, settings: Optional[Dict[str, Any]] = Non
         "slide_calls": slide_read.calls, "slides_missing": len(slide_read.missing),
         "slides_truncated": "slides_truncated" in warnings, "visual_notes_count": len(observations),
         "thumbnails_count": len(made), "transcript_chunks": chunk_count,
-        "transcript_source": source_of, "truncated": "transcript_truncated" in warnings})
+        "transcript_source": source_of, "truncated": "transcript_truncated" in warnings,
+        "slide_reader": slide_read.reader, "ocr_unavailable": slide_read.ocr_reason or "none",
+        "ocr_ms": slide_read.ocr_ms, "slides_blank": len(slide_read.blank),
+        "slides_collapsed": len(slide_read.repeats), "look_frames": look_count})
     track("note_enriched", {
         "kind": KIND, "vendors_count": len(u.vendors), "models_count": len(u.models),
         "tools_count": len(u.tools), "tags_count": len(u.tags),

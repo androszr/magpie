@@ -442,6 +442,7 @@ final class LibraryStoreTests: XCTestCase {
             ("nothing_retrieved", "Nothing in the knowledge base matches this question."),
             ("nothing_cited", "The notes do not answer this.\nPricing"),
             ("claude_failed", "The Mac's Claude program could not be reached. Open Doctor."),
+            ("claude_limit", "Claude's usage limit is reached; try again after it resets."),
             ("invalid_output", "Something went wrong. Try again."),
             ("surprise", "Something went wrong. Try again."),
         ] {

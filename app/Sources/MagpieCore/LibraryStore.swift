@@ -52,6 +52,8 @@ public enum LibraryText {
             return (["The notes do not answer this."] + notCovered).joined(separator: "\n")
         case "claude_failed":
             return "The Mac's Claude program could not be reached. Open Doctor."
+        case "claude_limit":
+            return "Claude's usage limit is reached; try again after it resets."
         default:
             return "Something went wrong. Try again."
         }
@@ -862,7 +864,7 @@ public final class LibraryStore: ObservableObject {
             shownPastAskID = entry.id
             showingSavedAnswer = false
         } else {
-            let known = ["nothing_retrieved", "claude_failed", "invalid_output", "nothing_cited"]
+            let known = ["nothing_retrieved", "claude_failed", "claude_limit", "invalid_output", "nothing_cited"]
             reason = known.contains(reply.error ?? "") ? reply.error! : "invalid_output"
             askState = .failed(LibraryText.askFailure(reason: reply.error, notCovered: reply.notCovered))
         }

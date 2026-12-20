@@ -57,3 +57,25 @@ class FakeClaude:
         if isinstance(r, ClaudeError):
             raise r
         return r if isinstance(r, ClaudeResult) else ClaudeResult(text=r, raw={})
+
+
+class FakeOcr:
+    """Stands in for slide_ocr.VisionReader: `results` (name -> lines or None), or by default one
+    large title line and two text lines per picture; `error` makes every read raise OcrUnavailable."""
+
+    def __init__(self, results=None, error=None):
+        self.results = results
+        self.error = error
+        self.calls = []
+
+    def read(self, frames_dir, names):
+        from magpie import slide_ocr
+        self.calls.append({"frames_dir": frames_dir, "names": list(names)})
+        if self.error:
+            raise slide_ocr.OcrUnavailable(self.error)
+        if self.results is not None:
+            return dict(self.results)
+        L = slide_ocr.OcrLine
+        return {n: [L("Title of %s" % n, 1.0, 0.1, 0.05, 0.6, 0.08),
+                    L("First point on %s" % n, 1.0, 0.1, 0.4, 0.5, 0.04),
+                    L("Second point on %s" % n, 1.0, 0.1, 0.5, 0.5, 0.04)] for n in names}

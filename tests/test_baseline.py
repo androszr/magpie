@@ -289,6 +289,11 @@ class RunTests(Base):
         self.assertEqual((code, lines[-1]["error"]), (1, "claude_failed"))
         self.assertFalse(Path(self.kb, "baseline.md").exists())
 
+    def test_a_usage_limit_is_claude_limit(self):
+        code, lines, *_ = self.go(UNDERSTANDING, ClaudeError("limit"))
+        self.assertEqual((code, lines[-1]["error"]), (1, "claude_limit"))
+        self.assertFalse(Path(self.kb, "baseline.md").exists())
+
     def test_page_write_failure_still_lists_the_new_film_note(self):
         with mock.patch.object(baseline, "write_baseline", side_effect=OSError("disk full")):
             code, lines, *_ = self.go(UNDERSTANDING, VALID)
@@ -302,6 +307,39 @@ class RunTests(Base):
         self.assertEqual((code, lines[-1]["error"]), (1, "internal"))
         ev = [e for e in self.tracked() if e["event"] == "baseline_generated"]
         self.assertEqual([e["outcome"] for e in ev], ["failed"])
+
+
+
+class OcrRecordTests(Base):
+    """The Mac read the slides: blank pictures are named, and an all-blank record is still a record."""
+
+    def test_blank_frames_listed_as_no_text(self):
+        e = understand.SlideEntry("f_0001.jpg", 0.0, "Intro", "hello")
+        m = baseline.Material([], [("f_0001.jpg", 0.0), ("f_0002.jpg", 3.0), ("f_0003.jpg", 6.0)], "/f", 10.0,
+                              (e,), ("f_0002.jpg",), True)
+        prompt = baseline.build_prompt(m, "mission")
+        self.assertIn("f_0002.jpg at 00:03 \u2014 no text on screen", prompt)
+        self.assertIn("f_0003.jpg at 00:06 \u2014 not read", prompt)
+        self.assertNotIn("Read tool", prompt)
+
+    def test_material_from_an_all_blank_ocr_record_keeps_every_frame(self):
+        from magpie import video
+        cut = [frames.Frame("f_%04d.jpg" % i, i * 4.0) for i in range(1, 201)]
+        names = tuple(f.name for f in cut)
+        m = baseline.material_from_prepared(video.Prepared([], cut, "/f", 800.0, (), names, "ocr"))
+        self.assertEqual((len(m.frames), m.record, len(m.blank)), (200, True, 200))
+
+    def test_all_blank_ocr_record_does_not_read_pictures(self):
+        from magpie import video
+        from tests.fakes import FakeOcr
+        names = ["f_%04d.jpg" % i for i in range(1, 5)]
+        with mock.patch.object(video.slide_ocr, "VisionReader", lambda: FakeOcr({n: [] for n in names})):
+            code, lines, tools, claude = self.go(UNDERSTANDING, VALID)
+        self.assertEqual(code, 0, lines)
+        call = claude.calls[-1]
+        self.assertEqual((call["add_dirs"], call["no_tools"]), ([], True))
+        self.assertIn("f_0001.jpg at 00:00 \u2014 no text on screen", call["prompt"])
+        self.assertNotIn("Read tool", call["prompt"])
 
 
 class WriteTests(Base):
