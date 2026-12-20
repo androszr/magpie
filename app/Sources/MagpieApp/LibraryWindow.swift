@@ -36,6 +36,13 @@ struct LibraryWindow: View {
         .tint(Signal.accent)
         .toolbarBackground(Signal.surface, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
+        .background(
+            Button("Find") { library.requestSearchFocus() }
+                .keyboardShortcut("f", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        )
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 12) {

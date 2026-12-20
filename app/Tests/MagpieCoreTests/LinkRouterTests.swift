@@ -64,4 +64,23 @@ final class LinkRouterTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: real.appendingPathComponent("notes/out.md"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
         XCTAssertEqual(LinkRouter.route(target: "out.md", from: realNote, kbDir: link.path), .ignore)
     }
+
+    func testTranscriptPathResolvesTheSidecar() {
+        XCTAssertEqual(LinkRouter.transcriptPath(frontValue: "x.transcript.md", notePath: "/kb/notes/x.md", kbDir: kb), "/kb/notes/x.transcript.md")
+    }
+    func testTranscriptPathNilForMissingOrBlank() {
+        XCTAssertNil(LinkRouter.transcriptPath(frontValue: nil, notePath: "/kb/notes/x.md", kbDir: kb))
+        XCTAssertNil(LinkRouter.transcriptPath(frontValue: "  ", notePath: "/kb/notes/x.md", kbDir: kb))
+    }
+    func testTranscriptPathNilForAnotherPage() {
+        XCTAssertNil(LinkRouter.transcriptPath(frontValue: "../baseline.md", notePath: "/kb/notes/x.md", kbDir: kb))
+        XCTAssertNil(LinkRouter.transcriptPath(frontValue: "x.source.md", notePath: "/kb/notes/x.md", kbDir: kb))
+    }
+    func testTranscriptPathNilWhenItEscapes() {
+        XCTAssertNil(LinkRouter.transcriptPath(frontValue: "/etc/x.transcript.md", notePath: "/kb/notes/x.md", kbDir: kb))
+        XCTAssertNil(LinkRouter.transcriptPath(frontValue: "../../x.transcript.md", notePath: "/kb/notes/x.md", kbDir: kb))
+    }
+    func testTranscriptPathNilForAWebLink() {
+        XCTAssertNil(LinkRouter.transcriptPath(frontValue: "https://e.com/x.transcript.md", notePath: "/kb/notes/x.md", kbDir: kb))
+    }
 }

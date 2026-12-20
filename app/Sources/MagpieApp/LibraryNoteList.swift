@@ -3,7 +3,7 @@ import SwiftUI
 
 struct LibraryNoteList: View {
     @ObservedObject var library: LibraryStore
-    @FocusState private var searching: Bool
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -13,7 +13,7 @@ struct LibraryNoteList: View {
                     .textFieldStyle(.plain)
                     .font(Signal.prose(13))
                     .foregroundStyle(Signal.text)
-                    .focused($searching)
+                    .focused($searchFocused)
                 if !library.query.isEmpty {
                     Button { library.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(Signal.subtle)
@@ -23,7 +23,7 @@ struct LibraryNoteList: View {
             .padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: Signal.controlRadius).fill(Signal.well))
             .overlay(RoundedRectangle(cornerRadius: Signal.controlRadius)
-                .strokeBorder(searching ? Signal.accent : Signal.line, lineWidth: 1))
+                .strokeBorder(searchFocused ? Signal.accent : Signal.line, lineWidth: 1))
             .padding(Signal.Space.sm)
             Rectangle().fill(Signal.line).frame(height: 1)
             if let note = library.simpleSearchNote {
@@ -33,6 +33,14 @@ struct LibraryNoteList: View {
         }
         .background(Signal.canvas)
         .navigationTitle("Notes")
+        .onChange(of: library.searchFocusRequested) { _, _ in takeFocusIfRequested() }
+        .onAppear { takeFocusIfRequested() }
+    }
+
+    private func takeFocusIfRequested() {
+        guard library.searchFocusRequested else { return }
+        searchFocused = true
+        library.searchFocusHandled()
     }
 
     @ViewBuilder private var content: some View {
@@ -87,9 +95,9 @@ struct LibraryNoteList: View {
             HStack(spacing: 0) {
                 Rectangle().fill(selected ? Signal.accent : Color.clear).frame(width: 2)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.displayTitle).font(Signal.prose(13, weight: .semibold)).foregroundStyle(Signal.text).lineLimit(2)
+                    Text(highlighted(row.displayTitle, terms: library.highlightTerms)).font(Signal.prose(13, weight: .semibold)).foregroundStyle(Signal.text).lineLimit(2)
                     if !row.summary.isEmpty {
-                        Text(row.summary).font(Signal.prose(12)).foregroundStyle(Signal.muted).lineLimit(2)
+                        Text(highlighted(row.summary, terms: library.highlightTerms)).font(Signal.prose(12)).foregroundStyle(Signal.muted).lineLimit(2)
                     }
                     Text([row.ingested, row.kind].filter { !$0.isEmpty }.joined(separator: "  "))
                         .font(Signal.mono(10)).foregroundStyle(Signal.subtle)
