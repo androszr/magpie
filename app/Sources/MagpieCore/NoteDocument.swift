@@ -189,6 +189,31 @@ public enum NoteDocument {
         return out
     }
 
+    /// The note without its `## Every frame` section, and that section's blocks after its
+    /// heading, so the reader can fold the frames away at the bottom of the note.
+    /// A note with no such section comes back whole, with no frames.
+    public static func splitFrames(_ blocks: [NoteBlock]) -> (body: [NoteBlock], frames: [NoteBlock]) {
+        let split = splitFrameIndices(blocks)
+        return (split.body.map { blocks[$0] }, split.frames.map { blocks[$0] })
+    }
+
+    /// `splitFrames` as positions in `blocks`, so a reader can still tell which block of the
+    /// whole note it is showing (a frame is enlarged by its position in the note).
+    public static func splitFrameIndices(_ blocks: [NoteBlock]) -> (body: [Int], frames: [Int]) {
+        func isLevel2(_ block: NoteBlock) -> Bool {
+            if case .heading(let level, _) = block { return level <= 2 }
+            return false
+        }
+        guard let start = blocks.firstIndex(where: {
+            if case .heading(2, let inlines) = $0 {
+                return plainText(inlines).trimmingCharacters(in: .whitespaces).lowercased() == "every frame"
+            }
+            return false
+        }) else { return (Array(blocks.indices), []) }
+        let end = blocks[(start + 1)...].firstIndex(where: isLevel2) ?? blocks.count
+        return (Array(0..<start) + Array(end..<blocks.count), Array((start + 1)..<end))
+    }
+
     /// Plain text of inlines, for a heading or a title.
     public static func plainText(_ inlines: [Inline]) -> String {
         inlines.map { item -> String in

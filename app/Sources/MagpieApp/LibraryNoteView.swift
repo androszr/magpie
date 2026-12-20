@@ -5,6 +5,8 @@ import SwiftUI
 struct LibraryNoteView: View {
     @ObservedObject var library: LibraryStore
     @State private var enlarged: EnlargedFrame?
+    /// The frames are folded away under a chevron at the bottom of the note, and fold again per note.
+    @State private var framesOpen = false
 
     private struct EnlargedFrame: Identifiable {
         let index: Int
@@ -20,16 +22,27 @@ struct LibraryNoteView: View {
                     // Lazy: a long video note holds hundreds of frames; only the visible ones load.
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if let message = library.documentMessage { Text(message).foregroundStyle(.secondary) }
-                        ForEach(Array(library.documentBlocks.enumerated()), id: \.offset) { offset, block in
-                            blockView(block, at: offset)
+                        let blocks = library.documentBlocks
+                        let split = NoteDocument.splitFrameIndices(blocks)
+                        ForEach(split.body, id: \.self) { offset in
+                            blockView(blocks[offset], at: offset)
                         }
                         relatedSection
+                        if !split.frames.isEmpty {
+                            framesToggle(count: split.frames.filter { if case .image = blocks[$0] { return true } else { return false } }.count)
+                            if framesOpen {
+                                ForEach(split.frames, id: \.self) { offset in
+                                    blockView(blocks[offset], at: offset)
+                                }
+                            }
+                        }
                     }
                     .padding(20)
                     .frame(maxWidth: 720, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .textSelection(.enabled)
                 }
+                .onChange(of: library.selectedPath) { _, _ in framesOpen = false }
                 .environment(\.openURL, OpenURLAction { url in
                     if url.scheme == "magpie-link", let raw = url.absoluteString.dropFirst("magpie-link:".count).removingPercentEncoding {
                         library.handleLink(raw)
@@ -137,6 +150,26 @@ struct LibraryNoteView: View {
             }
         }
         return out
+    }
+
+    /// One row with a chevron: the frames stay out of the way until asked for.
+    private func framesToggle(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Divider().padding(.vertical, 6)
+            Button { framesOpen.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .rotationEffect(.degrees(framesOpen ? 90 : 0))
+                    Text("Every frame").font(.title3.bold())
+                    Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(framesOpen ? "Hide every frame" : "Show every frame, \(count) pictures")
+        }
     }
 
     @ViewBuilder private var relatedSection: some View {
