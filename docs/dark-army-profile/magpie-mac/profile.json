@@ -1,0 +1,67 @@
+{
+  "name": "magpie-mac",
+  "label": "Magpie Mac (Python + menu-bar app)",
+  "summary": "Stdlib-only Python 3.9 pipeline with a SwiftUI menu-bar Mac app built by swift build; ad-hoc signed, never distributed; no iOS, no TestFlight.",
+  "src_dir": "magpie/",
+  "gates": [
+    [
+      "pipeline_test_gate",
+      "python3 -m unittest discover -s tests -t ."
+    ],
+    [
+      "app_build_gate",
+      "swift build --package-path app"
+    ],
+    [
+      "app_test_gate",
+      "swift test --package-path app"
+    ],
+    [
+      "analytics_gate",
+      "python3 .claude/skills/analytics/analytics_check.py"
+    ]
+  ],
+  "reviewers": [
+    [
+      "{{P}}-app-reviewer",
+      "^app/|Package\\.(swift|resolved)$|\\.entitlements$|Info[A-Za-z-]*\\.plist$|MenuBarExtra|LaunchAgent"
+    ],
+    [
+      "{{P}}-integration-reviewer",
+      "^bin/|^scripts/|^\\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb|bases)\\.py$|^docs/(context|pipeline-contract)\\.md$|^analytics/"
+    ],
+    [
+      "{{P}}-security-reviewer",
+      "^magpie/(claude|tools|analytics|settings|ask)\\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\\.entitlements$"
+    ]
+  ],
+  "primary_reviewer": "{{P}}-app-reviewer",
+  "areas": [
+    "pocket",
+    "backbone",
+    "gate",
+    "universal"
+  ],
+  "skill_rows": [],
+  "after_steps": [
+    [
+      "test",
+      "Test",
+      "run the pipeline_test_gate, app_build_gate and app_test_gate commands from docs/context.md, in that order, and report each result"
+    ],
+    [
+      "commit",
+      "Commit",
+      "make one commit of the working tree in the repository's whole-sentence style"
+    ],
+    [
+      "push",
+      "Push to the remote",
+      "git push to the upstream branch"
+    ]
+  ],
+  "settings_allow": [
+    "Bash(python3 -m unittest discover -s tests -t .)"
+  ],
+  "one_time_steps": []
+}

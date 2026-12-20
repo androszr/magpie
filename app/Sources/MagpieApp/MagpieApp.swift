@@ -13,14 +13,19 @@ enum AppContext {
         let command = AppContext.command
         Task.detached {
             let loaded = command.loadSettings()
-            await MainActor.run { store.applySettings(loaded) }
+            let bases = command.loadBases(kbDir: loaded.kbDir)
+            await MainActor.run {
+                store.applySettings(loaded)
+                store.applyBases(bases)
+            }
         }
         return store
     }()
     static let library: LibraryStore = {
         let library = LibraryStore(
             runner: ProcessLibraryRunner(), opener: WorkspaceNoteOpener(),
-            openWeb: { NSWorkspace.shared.open($0) }, defaults: .standard
+            openWeb: { NSWorkspace.shared.open($0) }, defaults: .standard,
+            askHistory: AskHistory()
         )
         return library
     }()
@@ -28,11 +33,15 @@ enum AppContext {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MainActor.assumeIsolated { RebuildController.shared.installRightClickMenu() }
+        MainActor.assumeIsolated {
+            RebuildController.shared.installRightClickMenu()
+            InboxWatcher.shared.start(store: AppContext.store)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            InboxWatcher.shared.stop()
             AppContext.library.shutdown()
             AppContext.store.shutdown()
         }

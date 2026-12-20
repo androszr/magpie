@@ -9,8 +9,10 @@ struct PopoverView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var noKnowledgeBase = false
     @State private var terminalError: String?
+    @State private var baseError: String?
     @State private var rebuilding = RebuildController.shared.isBuilding
     @State private var dropTargeted = false
+    @State private var contentHeight: CGFloat = 0
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -25,8 +27,13 @@ struct PopoverView: View {
         .background(Signal.glassSmoke)
         .magpieGlass(in: Rectangle(), tint: Signal.glassTint, fallback: Signal.canvas)
         .environment(\.colorScheme, .dark)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        .background(WindowHeightFitter(height: contentHeight))
         .background(WindowVisibility(
-            onShown: { store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true },
+            onShown: {
+                store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true
+                BaseActions.reload(store, AppContext.command)
+            },
             onHidden: { store.panelHidden() }
         ))
         .onAppear { store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true }
@@ -43,9 +50,48 @@ struct PopoverView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Signal.accent)
             Text("Magpie").font(Signal.prose(16, weight: .bold)).foregroundStyle(Signal.text)
+            baseMenu
             Spacer()
             statusPill
         }
+    }
+
+    /// Which knowledge base new links go into, and the switch between them.
+    private var baseMenu: some View {
+        Menu {
+            ForEach(store.bases.bases) { base in
+                Button {
+                    baseError = nil
+                    BaseActions.use(base.id, surface: "popover", store: store, command: AppContext.command) {
+                        baseError = "Could not switch the knowledge base: \($0)"
+                    }
+                } label: {
+                    if base.id == store.bases.current {
+                        Label(base.name, systemImage: "checkmark")
+                    } else {
+                        Text(base.name)
+                    }
+                }
+            }
+            Divider()
+            Button("Manage\u{2026}") { show("settings") }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "tray.full").font(.system(size: 10, weight: .semibold))
+                Text(store.bases.currentBase.name)
+                    .font(Signal.prose(11, weight: .semibold))
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: 140, alignment: .leading)
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(Signal.text)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help("New links go into this knowledge base")
     }
 
     private var statusPill: some View {
@@ -175,17 +221,20 @@ struct PopoverView: View {
             if let terminalError {
                 Text(terminalError).font(Signal.prose(11)).foregroundStyle(Signal.attention)
             }
+            if let baseError {
+                Text(baseError).font(Signal.prose(11)).foregroundStyle(Signal.attention)
+            }
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
             HStack(spacing: 6) {
-                GlassChipButton(icon: "books.vertical", title: "Library…", help: "Library (\u{2318}L)") { show("library") }
+                GlassChipButton(icon: "books.vertical", title: nil, help: "Library (\u{2318}L)") { show("library") }
                     .keyboardShortcut("l", modifiers: .command)
-                GlassChipButton(icon: "folder", title: "Folder", help: "Open knowledge base (\u{2318}K)") {
+                GlassChipButton(icon: "folder", title: nil, help: "Open knowledge base (\u{2318}K)") {
                     noKnowledgeBase = !store.openKnowledgeBase()
                 }
                 .keyboardShortcut("k", modifiers: .command)
-                GlassChipButton(icon: "terminal", title: "Ask", help: "Ask in Terminal (\u{2318}T)") { openTerminal() }
+                GlassChipButton(icon: "terminal", title: nil, help: "Terminal (\u{2318}T)") { openTerminal() }
                     .keyboardShortcut("t", modifiers: .command)
-                GlassChipButton(icon: "stethoscope", title: "Doctor", help: "Doctor (\u{2318}D)") { show("doctor") }
+                GlassChipButton(icon: "stethoscope", title: nil, help: "Doctor (\u{2318}D)") { show("doctor") }
                     .keyboardShortcut("d", modifiers: .command)
                 GlassChipButton(icon: "gearshape", title: nil, help: "Settings (\u{2318},)") { show("settings") }
                     .keyboardShortcut(",", modifiers: .command)
@@ -251,6 +300,9 @@ private struct StageCard: View {
                             .font(Signal.prose(11))
                             .foregroundStyle(Signal.muted)
                             .lineLimit(1).truncationMode(.middle)
+                    }
+                    if let base = store.baseCaption(for: job) {
+                        Text(base).font(Signal.prose(10, weight: .medium)).foregroundStyle(Signal.subtle).lineLimit(1)
                     }
                 }
                 Spacer(minLength: Signal.Space.xs)
@@ -320,6 +372,9 @@ private struct JobRow: View {
                     .lineLimit(2).truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
                 statusLine
+                if let base = store.baseCaption(for: job) {
+                    Text(base).font(Signal.prose(10, weight: .medium)).foregroundStyle(Signal.subtle).lineLimit(1)
+                }
             }
             Spacer(minLength: Signal.Space.xs)
             actions
@@ -390,6 +445,27 @@ private struct JobRow: View {
 
     private func caption(_ text: String) -> Text {
         Text(text).font(Signal.prose(11)).foregroundColor(Signal.muted)
+    }
+}
+
+/// Keeps the popover's window exactly as tall as its content, top edge fixed under the
+/// menu bar. A MenuBarExtra window grows with its content but never shrinks back, so
+/// clearing the job list used to leave an empty band above the panel.
+private struct WindowHeightFitter: NSViewRepresentable {
+    let height: CGFloat
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard height > 0 else { return }
+        let height = height.rounded(.up)
+        DispatchQueue.main.async {
+            guard let window = nsView.window else { return }
+            let content = window.contentRect(forFrameRect: window.frame)
+            guard abs(content.height - height) > 0.5 else { return }
+            let fitted = NSRect(x: content.minX, y: content.maxY - height, width: content.width, height: height)
+            window.setFrame(window.frameRect(forContentRect: fitted), display: true)
+        }
     }
 }
 

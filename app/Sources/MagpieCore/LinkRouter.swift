@@ -52,6 +52,14 @@ public enum LinkRouter {
         return .ignore
     }
 
+    /// The transcript a video note names in its front matter, only when it resolves to a
+    /// `.transcript.md` inside the knowledge base (the same containment rule as a link).
+    public static func transcriptPath(frontValue: String?, notePath: String, kbDir: String) -> String? {
+        guard let value = frontValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        if case .openSideFile(let p) = route(target: value, from: notePath, kbDir: kbDir), p.hasSuffix(".transcript.md") { return p }
+        return nil
+    }
+
     private static func isScheme(_ s: Substring) -> Bool {
         guard let f = s.unicodeScalars.first, CharacterSet.letters.contains(f), f.isASCII else { return false }
         return s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "+-.".unicodeScalars.contains($0)) }

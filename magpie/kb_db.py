@@ -16,11 +16,13 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from magpie import chunks as chunks_mod
-from magpie import entities, kb_index, textfold
+from magpie import entities, kb_index, links, textfold
 from magpie.analytics import track
-from magpie.topics import TOPIC_SLUGS
+from magpie import topics as topics_mod
 
-SCHEMA_VERSION = 1
+# 2: source_key drops secret and tracking parameters, so rows keyed by the old rule are rebuilt.
+# 3: notes gain channel and duration_seconds, so a version-2 index (without them) is rebuilt.
+SCHEMA_VERSION = 3
 BUSY_TIMEOUT = 5.0
 TOKENIZER = "porter unicode61 remove_diacritics 2"
 WEIGHTS = (8.0, 6.0, 4.0, 1.0)  # title, names, summary, body
@@ -31,7 +33,8 @@ _BLOCKS = re.compile(r"^<!-- magpie:([a-z]+):start.*?^<!-- magpie:\1:end[^\n]*\n
 _SCHEMA = [
     """CREATE TABLE IF NOT EXISTS notes(
         id INTEGER PRIMARY KEY, rel_path TEXT UNIQUE, title TEXT, source TEXT, source_key TEXT,
-        kind TEXT, ingested TEXT, summary TEXT, baseline TEXT, size INTEGER, mtime_ns INTEGER)""",
+        kind TEXT, ingested TEXT, summary TEXT, baseline TEXT, size INTEGER, mtime_ns INTEGER,
+        channel TEXT, duration_seconds INTEGER)""",
     "CREATE TABLE IF NOT EXISTS note_topics(note_id INTEGER, topic TEXT)",
     "CREATE INDEX IF NOT EXISTS note_topics_note ON note_topics(note_id)",
     "CREATE TABLE IF NOT EXISTS note_facts(note_id INTEGER, kind TEXT, key TEXT, name TEXT)",
@@ -181,8 +184,9 @@ def open_index(kb_dir) -> sqlite3.Connection:
 # ---------------------------------------------------------------- reading the notes
 
 def source_key(url: str) -> str:
-    """The link lowercased, without scheme, 'www.', fragment and a trailing slash."""
-    u = (url or "").strip().lower()
+    """The link lowercased, without scheme, 'www.', fragment and a trailing slash,
+    with secret and tracking parameters removed (magpie.links)."""
+    u = links.scrub_url((url or "").strip()).url.lower()
     u = re.sub(r"^[a-z][a-z0-9+.-]*://", "", u)
     u = u.split("#", 1)[0]
     if u.startswith("www."):
@@ -256,17 +260,18 @@ def _store_note(conn: sqlite3.Connection, kb: Path, rel: str, size: int, mtime_n
     kind = "baseline" if is_base else meta.kind
     row = conn.execute("SELECT id FROM notes WHERE rel_path=?", (rel,)).fetchone()
     values = (meta.title, meta.source, source_key(meta.source), kind, meta.ingested, meta.summary,
-              meta.baseline, size, mtime_ns)
+              meta.baseline, size, mtime_ns, meta.channel, meta.duration_seconds)
     if row:
         nid = row[0]
         conn.execute("UPDATE notes SET title=?, source=?, source_key=?, kind=?, ingested=?, "
-                     "summary=?, baseline=?, size=?, mtime_ns=? WHERE id=?", values + (nid,))
+                     "summary=?, baseline=?, size=?, mtime_ns=?, channel=?, duration_seconds=? WHERE id=?", values + (nid,))
         conn.execute("DELETE FROM note_topics WHERE note_id=?", (nid,))
         conn.execute("DELETE FROM note_facts WHERE note_id=?", (nid,))
         conn.execute("DELETE FROM notes_fts WHERE rowid=?", (nid,))
     else:
         cur = conn.execute("INSERT INTO notes(title, source, source_key, kind, ingested, summary, "
-                           "baseline, size, mtime_ns, rel_path) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           "baseline, size, mtime_ns, channel, duration_seconds, rel_path) "
+                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                            values + (rel,))
         nid = cur.lastrowid
     for topic in meta.topics:
@@ -407,23 +412,46 @@ def loose_prefix(word: str) -> str:
     return word if len(word) < 5 else word[:-2]
 
 
+def filter_values(filters, key: str) -> List[str]:
+    """The values asked for under one filter: a string is one value, a list is several."""
+    raw = (filters or {}).get(key)
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: List[str] = []
+    for v in raw:
+        if isinstance(v, str) and v and v not in out:
+            out.append(v)
+    return out
+
+
+def _marks(n: int) -> str:
+    return ",".join("?" * n)
+
+
 def _where(filters: Dict[str, Any]) -> Tuple[str, List[Any]]:
     sql: List[str] = []
     args: List[Any] = []
     f = filters or {}
-    if f.get("topic"):
-        sql.append("n.id IN (SELECT note_id FROM note_topics WHERE topic=?)")
-        args.append(f["topic"])
-    if f.get("kind"):
-        sql.append("n.kind=?")
-        args.append(f["kind"])
+    topics = filter_values(f, "topic")
+    if topics:
+        sql.append("n.id IN (SELECT note_id FROM note_topics WHERE topic IN (%s))" % _marks(len(topics)))
+        args += topics
+    kinds = filter_values(f, "kind")
+    if kinds:
+        sql.append("n.kind IN (%s)" % _marks(len(kinds)))
+        args += kinds
     for flag, kind in (("vendor", "vendor"), ("model", "model"), ("tool", "tool"), ("tag", "tag")):
-        if f.get(flag):
-            sql.append("n.id IN (SELECT note_id FROM note_facts WHERE kind=? AND key=?)")
-            args += [kind, entities.entity_key(f[flag])]
-    if f.get("baseline"):
-        sql.append("n.baseline=?")
-        args.append(f["baseline"])
+        values = filter_values(f, flag)
+        if values:
+            sql.append("n.id IN (SELECT note_id FROM note_facts WHERE kind=? AND key IN (%s))"
+                       % _marks(len(values)))
+            args += [kind] + [entities.entity_key(v) for v in values]
+    baselines = filter_values(f, "baseline")
+    if baselines:
+        sql.append("n.baseline IN (%s)" % _marks(len(baselines)))
+        args += baselines
     if f.get("since"):
         sql.append("n.ingested>=?")
         args.append(f["since"])
@@ -490,8 +518,17 @@ def search_chunks(conn: sqlite3.Connection, strict: List[str], loose: List[str],
 def topics_of(conn: sqlite3.Connection, rel_path: str) -> List[str]:
     rows = conn.execute("SELECT t.topic FROM note_topics t JOIN notes n ON n.id=t.note_id "
                         "WHERE n.rel_path=?", (rel_path,)).fetchall()
-    order = {s: i for i, s in enumerate(TOPIC_SLUGS)}
+    order = {s: i for i, s in enumerate(topics_mod.active().slugs)}
     return sorted((r[0] for r in rows), key=lambda t: order.get(t, 99))
+
+
+def note_extras(conn: sqlite3.Connection, rel_path: str) -> Tuple[str, str, str, int]:
+    """(summary, source, channel, duration_seconds) of one note; empty when it is not indexed."""
+    row = conn.execute("SELECT summary, source, channel, duration_seconds FROM notes "
+                       "WHERE rel_path=?", (rel_path,)).fetchone()
+    if not row:
+        return "", "", "", 0
+    return row[0] or "", row[1] or "", row[2] or "", int(row[3] or 0)
 
 
 def all_metas(conn: sqlite3.Connection, with_baseline: bool = False) -> List[kb_index.NoteMeta]:
@@ -503,9 +540,9 @@ def all_metas(conn: sqlite3.Connection, with_baseline: bool = False) -> List[kb_
     for nid, topic in conn.execute("SELECT note_id, topic FROM note_topics ORDER BY rowid"):
         topics.setdefault(nid, []).append(topic)
     out = []
-    rows = conn.execute("SELECT id, rel_path, title, source, kind, ingested, summary, baseline "
-                        "FROM notes ORDER BY ingested DESC, rel_path ASC").fetchall()
-    for nid, rel, title, source, kind, ingested, summary, baseline in rows:
+    rows = conn.execute("SELECT id, rel_path, title, source, kind, ingested, summary, baseline, "
+                        "channel, duration_seconds FROM notes ORDER BY ingested DESC, rel_path ASC").fetchall()
+    for nid, rel, title, source, kind, ingested, summary, baseline, channel, secs in rows:
         if kind == "baseline" and not with_baseline:
             continue
         f = facts.get(nid, {})
@@ -513,7 +550,8 @@ def all_metas(conn: sqlite3.Connection, with_baseline: bool = False) -> List[kb_
             title=title, source=source, kind=kind, ingested=ingested,
             topics=topics.get(nid, []), summary=summary, rel_path=rel, warnings=[],
             vendors=f.get("vendor", []), models=f.get("model", []), tools=f.get("tool", []),
-            tags=f.get("tag", []), baseline=baseline))
+            tags=f.get("tag", []), baseline=baseline,
+            channel=channel or "", duration_seconds=int(secs or 0)))
     return out
 
 

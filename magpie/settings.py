@@ -8,7 +8,7 @@ import sys
 import tempfile
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from magpie.analytics import track
 
@@ -175,3 +175,17 @@ def set_value(key: str, raw: str, track_change: bool = True) -> Any:
     if track_change:
         track("settings_changed", {"key": key})
     return value
+
+
+def update_raw(mutator: Callable[[Dict[str, Any]], Any]) -> Any:
+    """Read the file as-is, let `mutator` change it in place, save it atomically.
+
+    Every key the mutator leaves alone survives, unknown ones included. The keys
+    `knowledge_bases` and `current_kb` sit outside DEFAULTS on purpose (an older
+    build keeps them untouched and `settings set` refuses them): `magpie.bases`
+    owns them and writes them only through here.
+    """
+    current = _raw_for_update()
+    result = mutator(current)
+    save(current)
+    return result

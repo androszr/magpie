@@ -12,11 +12,17 @@ text, or a video's spoken words *and* the slides on screen — with your Mac's
 own Claude CLI, then files one Markdown note in a local knowledge base,
 linked by topic and checked against where your organisation is today.
 
+<p align="center">
+  <img src="docs/images/popover.png" alt="Magpie's menu-bar panel: a YouTube talk being transcribed with its five stages, a link waiting its turn and a finished note with an Open button, all in the AI Corporate knowledge base." width="420">
+</p>
+
 Magpie collects shiny things so you don't have to keep forty tabs open. Every
-note is filed against one mission: **building a new AI stack for a retail
+note is filed against the purpose of its knowledge base. The built-in one,
+**AI Corporate**, serves one mission: **building a new AI stack for a retail
 corporation** — starting on a frontier model, migrating to open-source models
 for predictable invoices, and raising the skills of technical and business
-staff alike, automation first and AI only where it makes sense.
+staff alike, automation first and AI only where it makes sense. Add more
+knowledge bases for other subjects, each with its own purpose and topics.
 
 ## Why Magpie
 
@@ -41,7 +47,9 @@ the filing, and leaves you a note worth opening:
   questions answered from your own notes, with every paragraph citing the
   notes it came from.
 
-The knowledge base is a folder of plain Markdown. Open it in Finder, in
+<img src="docs/images/library.png" alt="The Library window: filters by topic, kind, vendor and model on the left, the notes in the middle, and one note open on the right with its summary, why it matters, where it stands against today and its key points." width="880">
+
+A knowledge base is a folder of plain Markdown. Open it in Finder, in
 Obsidian, in any editor; nothing about it needs Magpie to read.
 
 ## Quick start
@@ -100,15 +108,22 @@ The pipeline works without the app too: `bin/magpie ingest <link-or-file>`.
 4. **Lunchtime question.** Open the **Library** (⌘L in the popover): filters
    by topic, kind, vendor, model, tool, tag and date down the left, notes in
    the middle, the note itself with its related notes on the right. The
-   **Ask** tab answers *"what have we read about running open models on our
-   own hardware?"* from your notes alone, each paragraph citing its sources.
+   **Ask** tab answers *"should we run open-weight models ourselves, and when
+   does it pay off?"* from your notes alone, each paragraph citing its sources.
+
+   <img src="docs/images/ask.png" alt="The Library's Ask tab: a question about running open-weight models, a three-paragraph answer with numbered source badges, what the notes do not cover, and the four source notes as links." width="880">
+
 5. **Before a meeting.** `bin/magpie digest --since 2026-12-01 --baseline`
    sums up what changed against where you are today; `--disagreements` shows
    where your notes contradict each other. `--save` keeps either as a page
    under `answers/`.
-6. **Digging deeper.** **Ask in Terminal** (⌘T) opens a Claude session in
-   Terminal that can search and read the whole knowledge base, for the
-   questions that need a conversation.
+6. **Digging deeper.** **Ask** in the popover's footer (⌘T) opens a Claude
+   session in Terminal that can search and read the whole knowledge base, for
+   the questions that need a conversation.
+7. **On the go.** With [Dark Army](https://github.com/androszr/dark-army)
+   paired to your phone, share a link from the phone and it lands in Magpie's
+   queue on the Mac, exactly as if you had pasted it — kept even if Magpie was
+   closed when it arrived.
 
 ### The baseline
 
@@ -125,7 +140,23 @@ From then on each note gains *Against where we are today*. An existing
 baseline is never replaced without `--force`, which keeps a dated copy in
 `.backups/` first.
 
-## The knowledge base
+## Knowledge bases
+
+Magpie keeps several knowledge bases side by side, each with a name, its own
+folder, a sentence on what it is about and up to twelve topics of its own.
+**AI Corporate** is built in, with the five topics below; add others from
+Settings → *Knowledge bases* or with `bin/magpie kb add "Store operations"
+--about "Running stores day to day" --topic Staffing --topic Logistics`.
+
+- **One is current.** The popover's header names it and switches it, and so
+  does the Library's toolbar; a new link is filed into the current one, and a
+  queued link remembers the base it was queued for.
+- **Each reads with its own purpose.** Claude summarises an item against that
+  base's purpose and files it under that base's topics; each base has its own
+  search index and its own Ask in Terminal workspace.
+- **Removing one only unlists it.** Its folder and notes stay on disk.
+
+### What a knowledge base looks like
 
 ```
 ~/Magpie/Knowledge/
@@ -137,8 +168,8 @@ baseline is never replaced without `--force`, which keeps a dated copy in
   answers/                  saved questions and digests
 ```
 
-Five fixed topics: **models and open-source migration**, **costs and
-invoices**, **automation**, **technical skills** and **business skills**.
+AI Corporate's five topics: **models and open-source migration**, **costs
+and invoices**, **automation**, **technical skills** and **business skills**.
 
 - **A note is never overwritten.** A clash becomes `-2`, `-3`, and so on.
 - **Your edits survive.** Magpie rewrites only the parts of a page between
@@ -150,8 +181,9 @@ invoices**, **automation**, **technical skills** and **business skills**.
 
 ## Commands
 
-Everything the app does, it does by running `bin/magpie`. Every command takes
-`--kb <folder>` to point at another knowledge base, and most take `--json`.
+Everything the app does, it does by running `bin/magpie`. Every
+knowledge-base command takes `--base <name>` to use a knowledge base other than
+the current one (or `--kb <folder>` for a bare folder), and most take `--json`.
 
 | Command | What it does |
 |---|---|
@@ -164,6 +196,8 @@ Everything the app does, it does by running `bin/magpie`. Every command takes
 | `reindex [--full]` | rebuild the front page, topic and entity pages (and the search index) |
 | `open` | open the knowledge base in Finder |
 | `terminal` | open Terminal on a Claude session that can read the knowledge base |
+| `kb list \| add \| rename \| edit \| remove \| use` | manage knowledge bases and pick the current one |
+| `enqueue <link>` | hand a link to the app's queue, as if pasted (how Dark Army's phone feeds Magpie) |
 | `doctor` | check every outside tool, with a fix for each one missing |
 | `settings [get KEY \| set KEY VALUE]` | show or change a setting |
 
@@ -178,7 +212,7 @@ defaults and is never rewritten on read.
 
 | Setting | Default | |
 |---|---|---|
-| `kb_dir` | `~/Magpie/Knowledge` | where notes are filed |
+| `kb_dir` | `~/Magpie/Knowledge` | AI Corporate's folder (other knowledge bases name their own) |
 | `browser` | `chrome` | whose YouTube sign-in yt-dlp reads: `chrome`, `firefox` or `safari` |
 | `max_parallel` | `2` | jobs at once, 1 to 4 |
 | `open_when_done` | off | open each note as soon as it is filed |
@@ -256,6 +290,7 @@ magpie/                    the pipeline: fetch, extract, transcribe, frames, und
 magpie/prompts/            the mission and the prompts Claude reads
 app/                       the SwiftUI menu-bar app; MagpieCore holds its testable logic
 scripts/                   bootstrap, build and install
+scripts/readme-shots/      redraws the screenshots above from the app's own views
 tests/                     the hermetic pipeline suite
 docs/                      the architecture and the pipeline contract
 ```
@@ -265,7 +300,12 @@ python3 -m unittest discover -s tests -t .      # the pipeline, hermetic: no rea
 swift build --package-path app                  # the app
 swift test --package-path app                   # the app's logic
 python3 .claude/skills/analytics/analytics_check.py   # events in code match analytics/events.md
+scripts/readme-shots/render.sh                  # redraw docs/images from HEAD's views and sample notes
 ```
+
+The screenshots are drawn by Magpie's own SwiftUI views over a made-up sample
+knowledge base, never your real notes, so they can be redrawn whenever the
+look changes.
 
 The pipeline is **stdlib-only** — no `pip install`, ever — and only
 `magpie/tools.py` may start a process, so every tool is a seam the tests

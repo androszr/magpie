@@ -43,6 +43,18 @@ final class JobHistoryTests: XCTestCase {
         XCTAssertEqual(h.load(), [])
     }
 
+    func testKnowledgeBaseIdRoundTripsAndAnOldEntryHasNone() throws {
+        let h = history()
+        var a = Job(input: "https://a.b/1", inputKind: .link, createdAt: date(1), kbId: "cooking")
+        a.state = .succeeded(notePath: "/n.md", kind: "article", warnings: [])
+        h.save([a])
+        XCTAssertEqual(h.load().first?.kbId, "cooking")
+        let old = try JSONDecoder().decode(Job.self, from: Data(#"{"input": "https://a.b", "state": {"type": "cancelled"}}"#.utf8))
+        XCTAssertNil(old.kbId)
+        let encoded = try JSONEncoder().encode(Job(input: "x", inputKind: .link))
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("kbId"))
+    }
+
     func testMissingFileLoadsEmpty() {
         XCTAssertEqual(history().load(), [])
     }

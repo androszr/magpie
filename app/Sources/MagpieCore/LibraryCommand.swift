@@ -34,27 +34,42 @@ extension LibraryCommandRunning {
 }
 
 /// Builds the argument lists for the commands the window runs. Never a shell string.
+/// Every builder takes the knowledge base's id and puts `--base=<id>` right after the command
+/// word, before any `--`; nil leaves it out (the pipeline's current knowledge base).
 public enum LibraryArguments {
-    public static func search(words: [String], filters: LibraryFilters, limit: Int = 50) -> [String] {
-        ["search"] + filters.arguments() + ["--limit", String(limit), "--json", "--"] + words
+    private static func head(_ word: String, _ base: String?) -> [String] {
+        [word] + (base.map { ["--base=\($0)"] } ?? [])
     }
 
-    public static func list(filters: LibraryFilters, limit: Int = 200, offset: Int = 0) -> [String] {
-        var a = ["list"] + filters.arguments() + ["--limit", String(limit)]
+    public static func search(words: [String], filters: LibraryFilters, limit: Int = 50, base: String? = nil) -> [String] {
+        head("search", base) + filters.arguments() + ["--limit", String(limit), "--json", "--"] + words
+    }
+
+    public static func list(filters: LibraryFilters, sort: LibrarySort = .newest, limit: Int = 200, offset: Int = 0,
+                            base: String? = nil) -> [String] {
+        var a = head("list", base) + filters.arguments()
+        if sort != .newest { a += ["--sort", sort.rawValue] }
+        a += ["--limit", String(limit)]
         if offset > 0 { a += ["--offset", String(offset)] }
         return a + ["--json"]
     }
 
     public static let facets = ["facets", "--json"]
 
-    public static func related(path: String) -> [String] { ["related", path, "--json"] }
+    public static func facets(base: String?) -> [String] { head("facets", base) + ["--json"] }
 
-    public static func ask(question: String, save: Bool) -> [String] {
-        ["ask"] + (save ? ["--save"] : []) + ["--json", "--", question]
+    public static func archive(path: String, keep: String, base: String? = nil) -> [String] {
+        head("archive", base) + ["--keep", keep, "--json", "--", path]
     }
 
-    public static func digest(_ mode: DigestMode, since: String, save: Bool) -> [String] {
-        var a = ["digest"]
+    public static func related(path: String, base: String? = nil) -> [String] { head("related", base) + [path, "--json"] }
+
+    public static func ask(question: String, save: Bool, base: String? = nil) -> [String] {
+        head("ask", base) + (save ? ["--save"] : []) + ["--json", "--", question]
+    }
+
+    public static func digest(_ mode: DigestMode, since: String, save: Bool, base: String? = nil) -> [String] {
+        var a = head("digest", base)
         switch mode {
         case .topic(let slug): a += ["--topic", slug]
         case .thisMonth: a += ["--since", since]
@@ -65,9 +80,11 @@ public enum LibraryArguments {
         return a + ["--json"]
     }
 
-    /// 15 s for the quick commands, 330 s for the ones that call Claude.
+    /// 15 s for the quick commands, 120 s for archiving (lock wait, moves, a rebuild), 330 s for the ones that call Claude.
     public static func timeout(for arguments: [String]) -> TimeInterval {
-        ["ask", "digest"].contains(arguments.first ?? "") ? 330 : 15
+        let first = arguments.first ?? ""
+        if ["ask", "digest"].contains(first) { return 330 }
+        return first == "archive" ? 120 : 15
     }
 }
 

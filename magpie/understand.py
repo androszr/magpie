@@ -8,7 +8,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from magpie import entities, prompts, transcribe as tr
 from magpie.claude import ClaudeError, extract_json
-from magpie.kb import TOPICS
+from magpie import topics as topics_mod
 
 MAX_CLAUDE_CHARS = 300_000
 CLAUDE_TIMEOUT = 300
@@ -149,9 +149,24 @@ def _baseline_block(baseline_text: Optional[str]) -> str:
            BASELINE_START, body, BASELINE_END))
 
 
+# AI Corporate's own "why it matters" focus; an added knowledge base has its purpose instead.
+WHY_FOCUS_AI = (": the\n  retail AI stack, the move from a frontier model to open-source models, costs, automation,\n"
+                "  skills")
+
+
+def mission_text() -> str:
+    """The active knowledge base's purpose and topics, the head of every prompt."""
+    return topics_mod.mission_for(topics_mod.active())
+
+
+def why_focus(builtin_text: str) -> str:
+    return builtin_text if topics_mod.active().builtin else ""
+
+
 def _understand_head(known_names, baseline_text) -> str:
-    topics = "\n".join("  - %s" % t for t in TOPICS)
-    return (prompts.load("mission.md").rstrip() + "\n\n" + prompts.load("understand.md")
+    topics = "\n".join("  - %s" % t for t in topics_mod.active().slugs)
+    return (mission_text().rstrip() + "\n\n" + prompts.load("understand.md")
+            .replace("@@WHY_FOCUS@@", why_focus(WHY_FOCUS_AI))
             .replace("@@TOPICS@@", topics).replace("@@START@@", START).replace("@@END@@", END)
             .replace("@@BASELINE@@", _baseline_block(baseline_text))
             .replace("@@KNOWN_NAMES@@", _known_text(known_names)).rstrip())
@@ -287,9 +302,10 @@ def _validate(obj: Dict[str, Any], meta: Dict[str, Any],
         raw_topics = [raw_topics]
     topics: List[str] = []
     dropped = False
+    allowed = topics_mod.active().slugs
     for t in raw_topics if isinstance(raw_topics, list) else []:
         slug = re.sub(r"[\s_]+", "-", str(t).strip().lower())
-        if slug in TOPICS:
+        if slug in allowed:
             if slug not in topics:
                 topics.append(slug)
         else:
@@ -434,7 +450,7 @@ def build_slides_prompt(batch: Sequence[Tuple[str, float]], frames_dir: str, tra
                         for n, t in batch)
     body = prompts.load("slides.md").replace("@@FRAMES@@", listing) \
         .replace("@@START@@", SLIDES_START).replace("@@END@@", SLIDES_END)
-    out = (prompts.load("mission.md").rstrip() + "\n\n" + body.rstrip() + "\n\n"
+    out = (mission_text().rstrip() + "\n\n" + body.rstrip() + "\n\n"
            + SLIDES_START + "\n" + _defang_slides(transcript) + "\n" + SLIDES_END + "\n")
     if error:
         out += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error
@@ -613,7 +629,7 @@ def summarise_chunk(piece: str, *, claude) -> List[Tuple[str, str]]:
     for attempt in (0, 1):
         body = _video_head(1).replace("@@START@@", CHUNK_START).replace("@@END@@", CHUNK_END)
         safe = re.sub(r"<{2,}(?=TRANSCRIPT_PIECE_)", "<<", piece)
-        prompt = (prompts.load("mission.md").rstrip() + "\n\n" + body.rstrip() + "\n\n"
+        prompt = (mission_text().rstrip() + "\n\n" + body.rstrip() + "\n\n"
                   + CHUNK_START + "\n" + safe + "\n" + CHUNK_END + "\n")
         if error:
             prompt += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error

@@ -1,0 +1,5 @@
+{"backend": "fts", "total": 3, "results": [
+ {"title": "Video talk", "path": "/kb/notes/v.md", "ingested": "2026-12-01", "kind": "video", "summary": "A talk.", "topics": [], "vendors": [], "models": [], "tools": [], "tags": [], "baseline": "", "source": "https://youtu.be/abc", "channel": "Some Channel", "duration_seconds": 3732},
+ {"title": "Article", "path": "/kb/notes/a.md", "ingested": "2026-11-20", "kind": "article", "summary": "", "topics": [], "vendors": [], "models": [], "tools": [], "tags": [], "baseline": "", "source": "https://www.example.com/post", "channel": "", "duration_seconds": 0},
+ {"title": "Old", "path": "/kb/notes/o.md", "ingested": "2026-10-01", "kind": "article", "summary": "Old one."}
+]}

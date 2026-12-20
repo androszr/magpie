@@ -316,6 +316,21 @@ class WriteTests(Base):
         self.assertEqual(sorted(os.listdir(self.kb)), [".backups", "baseline.md"])
         self.assertEqual(Path(self.kb, "baseline.md").read_text(), "two\n")
 
+class PlantedMarkupTests(unittest.TestCase):
+    def test_baseline_page_shows_planted_markup_as_text(self):
+        from tests.test_mdsafe import P, assert_inert
+        claims = {key: [] for key, _ in baseline.SECTION_KEYS}
+        claims["team_today"] = [(P, [5.0], [])]
+        obj = {"summary": P, "sections": claims, "open_questions": [P], "topics": ["automation"],
+               "dropped": 0, "frame_times": {}, "duration": 60.0}
+        text = baseline.render_baseline(obj, "notes/n.md", P, "file:///" + P.replace("/", "_") + ".mp4",
+                                        date(2026, 12, 19))
+        assert_inert(self, text)
+        self.assertIn("see !\\[x\\](https://evil/p.png)", text)
+        self.assertRegex(text, r"(?m)^- Film note: \[.*\]\(notes/n\.md\)$")
+        self.assertIn("- Video file: see !\\[x\\]", text)
+        self.assertIn("- Topic: [automation](topics/automation.md)", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,9 +106,35 @@ final class LibraryCommandTests: XCTestCase {
         _ = try? await t1.value; _ = try? await t2.value
     }
 
+    func testEveryBuilderPutsTheBaseRightAfterTheCommandWord() {
+        let f = LibraryFilters(kind: ["video"])
+        let all: [[String]] = [
+            LibraryArguments.search(words: ["-a"], filters: f, base: "cooking"),
+            LibraryArguments.list(filters: f, offset: 200, base: "cooking"),
+            LibraryArguments.facets(base: "cooking"),
+            LibraryArguments.related(path: "/k/notes/a.md", base: "cooking"),
+            LibraryArguments.ask(question: "--q", save: true, base: "cooking"),
+            LibraryArguments.digest(.topic("recipes"), since: "2026-12-01", save: false, base: "cooking"),
+        ]
+        for a in all {
+            XCTAssertEqual(a[1], "--base=cooking", "\(a)")
+            if let dash = a.firstIndex(of: "--") { XCTAssertGreaterThan(dash, 1) }
+        }
+        XCTAssertEqual(LibraryArguments.facets(base: nil), LibraryArguments.facets)
+        XCTAssertEqual(LibraryArguments.ask(question: "q", save: false), ["ask", "--json", "--", "q"])
+    }
+
     func testDashLeadingWordArrivesAsAWord() async throws {
         let out = try await runner(mode: "echo").run(LibraryArguments.search(words: ["-foo"], filters: LibraryFilters()))
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: out.stdout) as? [String: Any])
         XCTAssertEqual((reply["args"] as? [String])?.suffix(2), ["--", "-foo"])
+    }
+
+    func testArchiveArgumentsAndTimeout() {
+        XCTAssertEqual(LibraryArguments.archive(path: "/k/notes/a.md", keep: "/k/notes/b.md"),
+                       ["archive", "--keep", "/k/notes/b.md", "--json", "--", "/k/notes/a.md"])
+        XCTAssertEqual(LibraryArguments.timeout(for: ["archive", "x"]), 120)
+        XCTAssertEqual(LibraryArguments.timeout(for: ["related", "x"]), 15)
+        XCTAssertEqual(LibraryArguments.timeout(for: ["ask", "x"]), 330)
     }
 }

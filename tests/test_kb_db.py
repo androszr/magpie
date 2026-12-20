@@ -136,6 +136,42 @@ class IndexTests(IndexCase):
         self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], kb_db.SCHEMA_VERSION)
         c.close()
 
+    def test_index_keyed_by_the_old_link_rule_is_rebuilt(self):
+        # A row written under version 1 kept a source_key with its tracking tags; the
+        # bump replaces it, so it matches a clean link to the same page again.
+        self.note("A", summary="plain")
+        self.find("plain")
+        path = kb_db.index_path(self.kb)
+        c = sqlite3.connect(str(path))
+        c.execute("UPDATE notes SET source_key = 'stale'")
+        c.execute("PRAGMA user_version = 1")
+        c.close()
+        self.assertEqual(titles(self.find("plain")), ["A"])
+        c = sqlite3.connect(str(path))
+        self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], kb_db.SCHEMA_VERSION)
+        self.assertNotIn("stale", [r[0] for r in c.execute("SELECT source_key FROM notes")])
+        c.close()
+
+    def test_index_without_the_channel_columns_is_rebuilt(self):
+        # Main's version 2 had no channel or duration_seconds columns; an index left at that
+        # version must be replaced, not read with columns it does not have.
+        self.note("A", summary="plain")
+        self.find("plain")
+        path = kb_db.index_path(self.kb)
+        c = sqlite3.connect(str(path))
+        c.execute("ALTER TABLE notes DROP COLUMN channel")
+        c.execute("ALTER TABLE notes DROP COLUMN duration_seconds")
+        c.execute("PRAGMA user_version = 2")
+        c.close()
+        report = self.find("plain")
+        self.assertEqual(report.backend, "fts")
+        self.assertEqual(titles(report), ["A"])
+        c = sqlite3.connect(str(path))
+        cols = [r[1] for r in c.execute("PRAGMA table_info(notes)")]
+        c.close()
+        self.assertIn("channel", cols)
+        self.assertIn("duration_seconds", cols)
+
     def test_garbage_file_rebuilds(self):
         self.note("A", summary="plain")
         path = kb_db.index_path(self.kb)
@@ -216,6 +252,12 @@ class IndexTests(IndexCase):
     def test_source_key_variants(self):
         k = kb_db.source_key
         self.assertEqual(k("HTTPS://www.Example.com/a/#frag"), k("http://example.com/a"))
+
+    def test_source_key_ignores_secret_and_tracking_parameters(self):
+        k = kb_db.source_key
+        self.assertEqual(k("https://e.example/a?token=x&p=1"), k("https://e.example/a?p=1"))
+        self.assertEqual(k("https://e.example/a?utm_source=n"), k("https://e.example/a"))
+        self.assertEqual(k("https://e.example/f?X-Amz-Signature=s&id=2"), k("https://e.example/f?id=2"))
 
 
 class ThousandNotesTest(IndexCase):
