@@ -20,7 +20,8 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(res.text, "hi")
         call = runner.calls[0]
         self.assertEqual(call["argv"], ["claude", "-p", "--output-format", "json",
-                                        "--setting-sources", "", "--strict-mcp-config",
+                                        "--setting-sources", "", "--restricted",
+                                        "--strict-mcp-config",
                                         "--permission-prompts", "none",
                                         "--tools", "Read"])
         self.assertEqual(call["input"], "the prompt")
@@ -31,7 +32,8 @@ class ClaudeTests(unittest.TestCase):
         SubprocessClaude(runner=runner).run("p", no_tools=True, cwd="/empty")
         self.assertEqual(runner.calls[0]["argv"], [
             "claude", "-p", "--output-format", "json", "--setting-sources", "",
-            "--strict-mcp-config", "--permission-prompts", "none", "--tools", ""])
+            "--restricted", "--strict-mcp-config", "--permission-prompts", "none",
+            "--tools", ""])
 
     def test_every_mode_loads_no_setting_sources(self):
         for no_tools, dirs in ((True, ()), (False, ()), (False, ["/frames"])):
@@ -41,20 +43,49 @@ class ClaudeTests(unittest.TestCase):
             argv = runner.calls[0]["argv"]
             self.assertEqual(argv.count("--setting-sources"), 1)
             self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
-            self.assertEqual(argv[4:9], list(ISOLATION_FLAGS))
+            self.assertEqual(argv[4:10], list(ISOLATION_FLAGS))
             for bad in ("--bare", "--settings", "--allowed-tools", "--allowedTools",
                         "--dangerously-skip-permissions", "--permission-mode"):
                 self.assertNotIn(bad, argv)
 
-    def test_no_tools_argv_blocks_builtin_tools_mcp_and_prompts(self):
+    def test_no_tools_runs_in_the_given_folder(self):
         runner = FakeRunner(completed(ok_stdout()))
         SubprocessClaude(runner=runner).run("p", no_tools=True, cwd="/empty")
-        argv = runner.calls[0]["argv"]
-        self.assertEqual(argv[argv.index("--tools") + 1], "")
-        self.assertIn("--strict-mcp-config", argv)
-        self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
-        self.assertNotIn("--allowed-tools", argv)
         self.assertEqual(runner.calls[0]["cwd"], "/empty")
+
+    def test_restricted_in_both_forms(self):
+        for argv in (SubprocessClaude().argv(), SubprocessClaude().argv(no_tools=True)):
+            self.assertIn("--restricted", argv)
+            for bad in ("--bare", "--allowed-tools", "--allowedTools",
+                        "--dangerously-skip-permissions"):
+                self.assertNotIn(bad, argv)
+
+    def _recording_runner(self, seen, response):
+        def runner(argv, *, input=None, timeout=None, env=None, cwd=None):
+            seen["cwd"] = cwd
+            seen["isdir"] = cwd is not None and os.path.isdir(cwd)
+            seen["entries"] = os.listdir(cwd) if seen["isdir"] else None
+            return response
+        return runner
+
+    def test_without_cwd_runs_in_a_fresh_empty_folder(self):
+        seen = {}
+        SubprocessClaude(runner=self._recording_runner(seen, completed(ok_stdout()))).run("p")
+        self.assertIsNotNone(seen["cwd"])
+        self.assertNotEqual(os.path.realpath(seen["cwd"]), os.path.realpath(os.getcwd()))
+        self.assertTrue(seen["isdir"])
+        self.assertEqual(seen["entries"], [])
+        self.assertTrue(os.path.basename(seen["cwd"]).startswith("magpie-claude-"))
+        self.assertFalse(os.path.exists(seen["cwd"]))
+
+    def test_self_made_folder_removed_when_claude_fails(self):
+        seen = {}
+        runner = self._recording_runner(seen, completed("", 1))
+        with self.assertRaises(ClaudeError) as cm:
+            SubprocessClaude(runner=runner).run("p")
+        self.assertEqual(cm.exception.reason, "exit_nonzero")
+        self.assertTrue(seen["isdir"])
+        self.assertFalse(os.path.exists(seen["cwd"]))
 
     def test_read_mode_has_no_bare_read_allow_rule_and_no_user_mcp(self):
         runner = FakeRunner(completed(ok_stdout()))

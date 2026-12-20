@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict
 
@@ -37,11 +38,13 @@ def child_env():
 
 # Every child reads untrusted text, so it loads no user, project or local settings: no
 # permission rules, extra directories, permission mode, hooks or settings `env` from the
-# person's own Claude setup. --strict-mcp-config keeps user MCP servers out and
-# --permission-prompts none means nobody answers a prompt. Not --bare: it skips the
-# keychain read and would break the Mac's own sign-in. Keep this before the variadic
-# --tools / --add-dir flags so the empty value stays attached to --setting-sources.
-ISOLATION_FLAGS = ("--setting-sources", "", "--strict-mcp-config",
+# person's own Claude setup. --restricted also confines the file tools to the working
+# folder and the --add-dir folders and removes the code-running tools. --strict-mcp-config
+# keeps user MCP servers out and --permission-prompts none means nobody answers a prompt.
+# Not --bare: it skips the keychain read and would break the Mac's own sign-in. Keep this
+# before the variadic --tools / --add-dir flags so the empty value stays attached to
+# --setting-sources.
+ISOLATION_FLAGS = ("--setting-sources", "", "--restricted", "--strict-mcp-config",
                    "--permission-prompts", "none")
 
 
@@ -59,11 +62,17 @@ class SubprocessClaude:
 
     def run(self, prompt, *, add_dirs=(), timeout=900, cwd=None,
             no_tools=False) -> ClaudeResult:
-        """cwd and no_tools are for untrusted text: an empty folder, no tools at all."""
-        extra = {"cwd": str(cwd)} if cwd is not None else {}
+        """For untrusted text. The child always starts in an empty folder: the caller's
+        `cwd`, or one made and removed here."""
+        if cwd is None:
+            with tempfile.TemporaryDirectory(prefix="magpie-claude-") as tmp:
+                return self._run(prompt, add_dirs, timeout, tmp, no_tools)
+        return self._run(prompt, add_dirs, timeout, cwd, no_tools)
+
+    def _run(self, prompt, add_dirs, timeout, cwd, no_tools) -> ClaudeResult:
         try:
             proc = self.runner(self.argv(add_dirs, no_tools), input=prompt,
-                               timeout=timeout, env=child_env(), **extra)
+                               timeout=timeout, env=child_env(), cwd=str(cwd))
         except FileNotFoundError:
             raise ClaudeError("missing")
         except TimeoutExpired:

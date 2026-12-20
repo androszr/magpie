@@ -33,11 +33,12 @@ class StreamArgvTests(unittest.TestCase):
         self.assertEqual(a[i + 1], "/f")
         self.assertIn("--verbose", a)
 
-    def test_control_drops_exactly_the_pair(self):
+    def test_control_drops_exactly_the_isolating_flags(self):
         base = SubprocessClaude().argv(add_dirs=["/f"])
         a = canary.stream_argv(base, control=True)
         self.assertNotIn("--setting-sources", a)
-        self.assertEqual(len(a), len(base) - 2 + 1)
+        self.assertNotIn("--restricted", a)
+        self.assertEqual(len(a), len(base) - 3 + 1)
         for flag in ("--strict-mcp-config", "--permission-prompts", "--tools", "--add-dir"):
             self.assertIn(flag, a)
 

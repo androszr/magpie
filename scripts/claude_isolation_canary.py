@@ -22,8 +22,10 @@ def stream_argv(argv, control=False):
     out[out.index("--output-format") + 1] = "stream-json"
     out.append("--verbose")
     if control:
+        # both flags make the child ignore settings files; the control drops both
         i = out.index("--setting-sources")
         del out[i:i + 2]
+        out.remove("--restricted")
     return out
 
 

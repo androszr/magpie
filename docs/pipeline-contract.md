@@ -568,7 +568,7 @@ the search index (a digest picks by filter, newest first, up to 40 notes); at mo
 or 80,000 (digest) are sent. They are numbered from 1 and handed to the Mac's Claude in one prompt on
 stdin, with the question and sources between `<<<QUESTION_START>>>`/`<<<QUESTION_END>>>` and
 `<<<SOURCES_START>>>`/`<<<SOURCES_END>>>` (those strings are stripped from the material first).
-The call is tool-less and folder-less: `claude -p --tools "" --strict-mcp-config`, no `--add-dir`, an empty
+The call is tool-less and folder-less: the no-tools form in `## Claude invocation`, no `--add-dir`, an empty
 temporary working folder, 300 s, through `magpie/claude.py` only. Claude replies with one JSON object
 `{"paragraphs": [{"text", "sources": [n]}], "not_covered": [...]}`; code keeps only source numbers it
 issued, strips links and URLs from the text, sets a paragraph with no valid source apart under `uncited`
@@ -629,17 +629,29 @@ deleted too. A link written while the app is closed waits in the folder until it
 
 ## Claude invocation
 
-Only the Mac's own `claude` CLI, never an API key or an SDK:
-`claude -p --output-format json --setting-sources "" --strict-mcp-config
---permission-prompts none --tools ""` (understanding, ask, digest) or `--tools Read
-[--add-dir DIR ...]` (video frames, baseline), the prompt on stdin.
-The child loads no user, project or local settings, so no permission rules, extra
-directories, permission mode, hooks or settings `env` from the person's Claude setup apply.
-Plugins may still be listed, but no hook runs and no tool exists to use them; managed
-settings still apply. `--bare` is not used: it skips the keychain sign-in.
-`scripts/claude_isolation_canary.py [--control]` is the opt-in live check. The child environment drops `ANTHROPIC_API_KEY`,
-`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and
-`CLAUDE_CODE_USE_VERTEX`.
+Only the Mac's own `claude` CLI, never an API key or an SDK, with the prompt on
+stdin. Two exact argument lists, both starting with the same isolation flags:
+
+- No tools, for untrusted text with no pictures (article, ask and digest, the
+  captions fallback, transcript summaries):
+  `claude -p --output-format json --setting-sources "" --restricted --strict-mcp-config --permission-prompts none --tools ""`
+- Read only, for video and baseline, with the frames folder:
+  `claude -p --output-format json --setting-sources "" --restricted --strict-mcp-config --permission-prompts none --tools Read --add-dir <frames>`
+
+The child always starts in an empty temporary working folder (the caller's, or
+one `magpie/claude.py` makes and removes when it was given none), never the
+folder Magpie was launched from. `--setting-sources ""` and `--restricted` load
+no user, project or local settings, so no permission rules, extra directories,
+permission mode, hooks or settings `env` from the person's Claude setup apply;
+`--restricted` also confines Read to the working folder and the `--add-dir`
+folders. Plugins may still be listed, but no hook runs and no tool exists to use
+them; managed settings still apply. `--strict-mcp-config` with no `--mcp-config`
+loads no MCP servers. `--permission-prompts none` denies anything that would
+prompt. `--bare` is not used: it skips the keychain sign-in.
+`scripts/claude_isolation_canary.py [--control]` is the opt-in live check.
+
+The child environment drops `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` and `CLAUDE_CODE_USE_VERTEX`.
 Claude returns its understanding as JSON; the code writes the files.
 The mission prompt is `magpie/prompts/mission.md` for AI Corporate; an added knowledge base's
 is built from its about sentence and topics (`magpie.topics.build_mission`), and the AI-stack
