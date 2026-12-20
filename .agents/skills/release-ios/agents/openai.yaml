@@ -1,4 +1,0 @@
-interface:
-  display_name: "Release Ios"
-  short_description: "Runbook for shipping the magpie iOS app — what a push to main under ios/ sets in motion (archive, export, entitlements c"
-  default_prompt: "Use $release-ios for this task."
