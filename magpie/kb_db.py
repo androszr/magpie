@@ -21,7 +21,8 @@ from magpie.analytics import track
 from magpie import topics as topics_mod
 
 # 2: source_key drops secret and tracking parameters, so rows keyed by the old rule are rebuilt.
-SCHEMA_VERSION = 2
+# 3: notes gain channel and duration_seconds, so a version-2 index (without them) is rebuilt.
+SCHEMA_VERSION = 3
 BUSY_TIMEOUT = 5.0
 TOKENIZER = "porter unicode61 remove_diacritics 2"
 WEIGHTS = (8.0, 6.0, 4.0, 1.0)  # title, names, summary, body
