@@ -16,15 +16,28 @@ struct LibraryNoteView: View {
     var body: some View {
         Group {
             if library.selectedPath == nil {
-                Text("Choose a note to read it.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("Choose a note to read it.").font(Signal.prose(13)).foregroundStyle(Signal.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     // Lazy: a long video note holds hundreds of frames; only the visible ones load.
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        if let message = library.documentMessage { Text(message).foregroundStyle(.secondary) }
+                        if let header = library.header {
+                            LibraryHeaderCard(
+                                header: header,
+                                topicFacets: library.facets.facets(for: "topic"),
+                                onTopic: { library.setFilter("topic", $0) },
+                                onOpenSource: { library.openSource(placement: "header") }
+                            )
+                        }
+                        if let message = library.documentMessage {
+                            Text(message).font(Signal.prose(13)).foregroundStyle(Signal.muted)
+                        }
                         let blocks = library.documentBlocks
                         let split = NoteDocument.splitFrameIndices(blocks)
-                        ForEach(split.body, id: \.self) { offset in
+                        // The header card already shows the title, so the note's first H1 is not drawn again.
+                        let titleIndex = library.header == nil ? nil
+                            : blocks.firstIndex(where: { if case .heading(1, _) = $0 { return true } else { return false } })
+                        ForEach(split.body.filter { $0 != titleIndex }, id: \.self) { offset in
                             blockView(blocks[offset], at: offset)
                         }
                         relatedSection
@@ -52,6 +65,7 @@ struct LibraryNoteView: View {
                 })
             }
         }
+        .background(Signal.canvas)
         .navigationTitle(library.documentTitle.isEmpty ? "Note" : library.documentTitle)
         .onChange(of: library.selectedPath) { _, _ in enlarged = nil }
         .sheet(item: $enlarged) { item in
@@ -70,8 +84,8 @@ struct LibraryNoteView: View {
                 if library.transcriptPath != nil {
                     Button { library.openTranscript() } label: { Label("Transcript", systemImage: "text.quote") }
                 }
-                if let url = library.sourceLink {
-                    Button { NSWorkspace.shared.open(url) } label: { Label("Source", systemImage: "link") }
+                if library.sourceLink != nil {
+                    Button { library.openSource(placement: "toolbar") } label: { Label("Source", systemImage: "link") }
                 }
             }
         }
@@ -81,14 +95,15 @@ struct LibraryNoteView: View {
         switch block {
         case .heading(let level, let inlines):
             Text(attributed(inlines))
-                .font(level == 1 ? .largeTitle.bold() : level == 2 ? .title2.bold() : .title3.bold())
+                .font(level == 1 ? Signal.prose(24, weight: .bold) : level == 2 ? Signal.prose(18, weight: .bold) : Signal.prose(15, weight: .semibold))
+                .foregroundStyle(Signal.text)
                 .padding(.top, level == 1 ? 0 : 8)
         case .paragraph(let inlines):
-            Text(attributed(inlines))
+            Text(attributed(inlines)).font(Signal.prose(14)).foregroundStyle(Signal.text)
         case .bullet(let inlines):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\u{2022}")
-                Text(attributed(inlines))
+                Text("\u{2022}").font(Signal.prose(14)).foregroundStyle(Signal.accent)
+                Text(attributed(inlines)).font(Signal.prose(14)).foregroundStyle(Signal.text)
             }
         case .image(let alt, let target):
             if let image = localImage(target) {
@@ -99,7 +114,7 @@ struct LibraryNoteView: View {
                 .help("Click to enlarge")
                 .accessibilityLabel("Enlarge frame \(alt)")
             } else {
-                Text(alt).font(.caption).foregroundStyle(.secondary)
+                Text(alt).font(Signal.prose(11)).foregroundStyle(Signal.subtle)
             }
         }
     }
@@ -146,6 +161,7 @@ struct LibraryNoteView: View {
                 var a = highlighted(label.isEmpty ? target : label, terms: terms)
                 let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? target
                 a.link = URL(string: "magpie-link:" + encoded)
+                a.foregroundColor = Signal.accent
                 out += a
             }
         }
@@ -155,14 +171,15 @@ struct LibraryNoteView: View {
     /// One row with a chevron: the frames stay out of the way until asked for.
     private func framesToggle(count: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Divider().padding(.vertical, 6)
+            Rectangle().fill(Signal.line).frame(height: 1).padding(.vertical, 6)
             Button { framesOpen.toggle() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Signal.text)
                         .rotationEffect(.degrees(framesOpen ? 90 : 0))
-                    Text("Every frame").font(.title3.bold())
-                    Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+                    Text("Every frame").font(Signal.prose(15, weight: .semibold)).foregroundStyle(Signal.text)
+                    Text("\(count)").font(Signal.mono(11)).foregroundStyle(Signal.subtle)
                     Spacer()
                 }
                 .contentShape(Rectangle())
@@ -173,10 +190,10 @@ struct LibraryNoteView: View {
     }
 
     @ViewBuilder private var relatedSection: some View {
-        Divider().padding(.vertical, 6)
-        Text("Related notes").font(.title3.bold())
+        Rectangle().fill(Signal.line).frame(height: 1).padding(.vertical, 6)
+        Text("Related notes").font(Signal.prose(15, weight: .semibold)).foregroundStyle(Signal.text)
         if let message = library.relatedMessage {
-            Text(message).foregroundStyle(.secondary)
+            Text(message).font(Signal.prose(13)).foregroundStyle(Signal.muted)
         } else if library.related.isEmpty {
             ProgressView().controlSize(.small)
         } else {
@@ -184,18 +201,27 @@ struct LibraryNoteView: View {
                 Button { library.openRelated(row) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(row.displayTitle).font(.headline)
+                            Text(row.displayTitle).font(Signal.prose(13, weight: .semibold)).foregroundStyle(Signal.text)
                             if row.duplicate {
-                                Text("Possible duplicate").font(.caption).padding(.horizontal, 6).padding(.vertical, 1)
-                                    .background(Color.orange.opacity(0.25), in: Capsule())
+                                Text("Possible duplicate")
+                                    .font(Signal.prose(10, weight: .semibold))
+                                    .foregroundStyle(Signal.attention)
+                                    .padding(.horizontal, 6).padding(.vertical, 1)
+                                    .background(Capsule().fill(Signal.attention.opacity(0.14)))
+                                    .overlay(Capsule().strokeBorder(Signal.attention.opacity(0.35), lineWidth: 1))
                             }
                         }
-                        if !row.shared.isEmpty { Text(row.shared.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
+                        if !row.shared.isEmpty {
+                            Text(row.shared.joined(separator: ", ")).font(Signal.prose(11)).foregroundStyle(Signal.muted)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Signal.Space.sm)
+                    .padding(.vertical, 4)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .quietHover()
             }
         }
     }

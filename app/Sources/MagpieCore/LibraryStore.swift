@@ -60,6 +60,8 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var documentMessage: String?
     @Published public private(set) var documentTitle = ""
     @Published public private(set) var sourceLink: URL?
+    /// The header card's content, derived on every open; nil when the note could not be read.
+    @Published public private(set) var header: NoteHeader?
     @Published public private(set) var related: [RelatedRow] = []
     @Published public private(set) var relatedMessage: String?
     @Published public private(set) var canGoBack = false
@@ -367,6 +369,28 @@ public final class LibraryStore: ObservableObject {
         open(path: row.path, via: query.trimmingCharacters(in: .whitespaces).isEmpty ? "browse" : "search", push: true, kindHint: row.kind)
     }
 
+    /// The up and down arrow keys in the list: one row on, stopping at either end.
+    public func selectAdjacent(_ offset: Int) {
+        guard !rows.isEmpty, offset != 0 else { return }
+        let target: Int
+        if let path = selectedPath, let index = rows.firstIndex(where: { $0.path == path }) {
+            target = index + offset
+        } else if offset > 0 {
+            target = 0
+        } else {
+            return
+        }
+        guard rows.indices.contains(target), rows[target].path != selectedPath else { return }
+        select(rows[target])
+    }
+
+    /// Opens the note's original in the browser and counts it (which button, never the address).
+    public func openSource(placement: String) {
+        guard let url = sourceLink else { return }
+        openWeb(url)
+        track("library_source_opened", ["placement": .string(placement == "toolbar" ? "toolbar" : "header"), "kind": .string(currentKind)])
+    }
+
     public func openRelated(_ row: RelatedRow) { open(path: row.path, via: "related", push: true) }
 
     public func openCitation(_ source: AnswerSource) {
@@ -407,7 +431,7 @@ public final class LibraryStore: ObservableObject {
         canGoBack = !history.isEmpty
         selectedPath = path
         related = []; relatedMessage = nil
-        documentBlocks = []; documentMessage = nil; sourceLink = nil; transcriptPath = nil
+        documentBlocks = []; documentMessage = nil; sourceLink = nil; transcriptPath = nil; header = nil
         documentTitle = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
 
         var kind = "other"
@@ -422,6 +446,7 @@ public final class LibraryStore: ObservableObject {
                 sourceLink = url
             }
             kind = Self.classify(path: path, front: front, hint: kindHint)
+            header = NoteHeader.make(text: text, path: path, kind: kind)
             if let t = LinkRouter.transcriptPath(frontValue: front["transcript"], notePath: path, kbDir: kbDir), fileExists(t) { transcriptPath = t }
             highlighted = SearchHighlight.containsMatch(blocks, terms: highlightTerms)
         } else {

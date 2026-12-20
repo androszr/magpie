@@ -265,8 +265,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   only the latest generation lands; a question runs only on Return, one at a time. No web view:
   `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
-  reads note files itself (at most 2 MB). Models decode tolerantly. Six `library_*` events,
-  local only, never a query, question, title or path. Reading aids (plan `library-reading-conveniences`): ⌘F focuses search, `SearchHighlight` marks the listing's words in rows and the reader, `NoteImages` + `FrameViewer` enlarge a frame with previous/next, `LinkRouter.transcriptPath` gates the Transcript button.
+  reads note files itself (at most 2 MB). Models decode tolerantly. Seven `library_*` events,
+  local only, never a query, question, title, path or address. Reading aids (plan `library-reading-conveniences`): ⌘F focuses search, `SearchHighlight` marks the listing's words in rows and the reader, `NoteImages` + `FrameViewer` enlarge a frame with previous/next, `LinkRouter.transcriptPath` gates the Transcript button.
+  The window is always dark on Signal
+  (the panel's colours and type, `DarkWindowAppearance` for the title bar); a note opens under a header
+  card (`NoteHeader`, derived from its text: title, kind, channel, duration, topic chips, summary) with an
+  "Open source" button, and the source opens through `LibraryStore.openSource`.
   Inbox (plan `dark-army:plans/2026-12-19-magpie-on-the-phone.md`, 2026-12-19): links from
   outside the popover (Dark Army's phone) arrive through `magpie enqueue` (`magpie.inbox`), which
   writes one `0600` JSON file per link into `<settings folder>/inbox` (`MAGPIE_INBOX`). The app's
