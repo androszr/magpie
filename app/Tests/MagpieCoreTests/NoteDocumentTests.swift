@@ -37,6 +37,13 @@ final class NoteDocumentTests: XCTestCase {
         XCTAssertEqual(split.frames, [.bullet(inlines: [.bold("[00:03]")]), .image(alt: "00:03", target: "t/f1.jpg")])
     }
 
+    func testSplitFrameIndicesKeepPositionsInTheWholeNote() {
+        let blocks = NoteDocument.parse("## Summary\nHi\n## Every frame\n![a](t/a.jpg)\n![b](t/b.jpg)\n## Topics\nA")
+        let split = NoteDocument.splitFrameIndices(blocks)
+        XCTAssertEqual(split.body, [0, 1, 5, 6])
+        XCTAssertEqual(split.frames, [3, 4])
+    }
+
     func testSplitFramesLeavesAnArticleWhole() {
         let blocks = NoteDocument.parse("## Summary\nHi\n## Key points\n- One")
         let split = NoteDocument.splitFrames(blocks)
