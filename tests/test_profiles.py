@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from magpie import ask, baseline, kb, kb_index, prompts, topics, transcribe as tr, understand, youtube_ingest
+from magpie import ask, baseline, kb, kb_index, prompts, topics, transcribe as tr, understand
 
 FIX = Path(__file__).parent / "fixtures"
 GOLDEN = FIX / "prompts"
@@ -33,9 +33,6 @@ def render_all():
     return {
         "understand": understand.build_prompt(TEXT, META, "article"),
         "baseline": baseline.build_prompt(material(), mission),
-        "youtube-fallback": youtube_ingest._fallback_prompt(
-            {"title": "A talk", "channel": "Chan", "published": "2026-01-02", "duration": "3:00"},
-            "Captions body."),
         "ask": ask.build_prompt(prompts.load("ask.md"), "What about Mistral?", [
             ask.Source(1, "Mistral note", "2026-06-02", "article", "", "notes/x.md", "Body text.")]),
     }
@@ -58,7 +55,7 @@ class DefaultTests(unittest.TestCase):
 class GoldenTests(unittest.TestCase):
     def test_ai_corporate_prompts_equal_the_golden_files_byte_for_byte(self):
         rendered = render_all()
-        self.assertEqual(len(list(GOLDEN.glob("ai-corporate-*.txt"))), 4)
+        self.assertEqual(len(list(GOLDEN.glob("ai-corporate-*.txt"))), 3)
         for name, text in rendered.items():
             golden = (GOLDEN / ("ai-corporate-%s.txt" % name)).read_text(encoding="utf-8")
             self.assertEqual(text, golden, name)
@@ -80,9 +77,9 @@ class AddedProfileTests(unittest.TestCase):
             for slug in AI_SLUGS:
                 self.assertNotIn("  - %s\n" % slug, text, name)
                 self.assertNotIn("`%s`" % slug, text, name)
-        for name in ("understand", "youtube-fallback"):
+        for name in ("understand",):
             self.assertNotIn("retail AI stack", rendered[name], name)
-        for name in ("understand", "baseline", "youtube-fallback"):
+        for name in ("understand", "baseline"):
             self.assertIn("recipes", rendered[name])
             self.assertIn("techniques", rendered[name])
         self.assertIn("The two topic slugs", rendered["baseline"])

@@ -3,12 +3,13 @@ import unittest
 
 import math
 import os
+import re
 
-from magpie import frames as frames_mod, kb, topics, transcribe as tr, understand
+from magpie import frames as frames_mod, kb, slide_ocr, topics, transcribe as tr, understand
 from magpie.claude import ClaudeError, ClaudeResult
 from magpie.understand import UnderstandError, fit_text, understand as run_understand
 
-from tests.fakes import FakeClaude
+from tests.fakes import FakeClaude, FakeOcr
 
 META = {"title": "Detected title", "author": "Ann", "published": "2026-03-04", "site": "Example"}
 TEXT = "The article body about retail AI."
@@ -369,6 +370,30 @@ class ReadSlidesTests(unittest.TestCase):
         got = understand.read_slides(fl, "/frames", SEGS, claude=claude)
         self.assertEqual(got.missing, ["f_0002.jpg"])
 
+    def test_a_usage_limit_stops_reading_at_once(self):
+        fl = frame_list(70)
+        claude = FakeClaude(slide_responses=[ClaudeError("limit")])
+        with self.assertRaises(UnderstandError) as cm:
+            understand.read_slides(fl, "/frames", SEGS, claude=claude)
+        self.assertEqual(cm.exception.reason, "claude_limit")
+        self.assertEqual(len(claude.calls), 1)   # no further batch is sent
+
+    def test_a_usage_limit_after_the_mac_could_not_read_stops_too(self):
+        claude = FakeClaude(slide_responses=[ClaudeError("limit")])
+        with self.assertRaises(UnderstandError) as cm:
+            understand.read_slides(frame_list(70), "/frames", SEGS, claude=claude, ocr=FakeOcr(error="timeout"))
+        self.assertEqual((cm.exception.reason, len(claude.calls)), ("claude_limit", 1))
+
+    def test_final_calls_map_a_usage_limit_to_claude_limit(self):
+        for call in (lambda c: run_understand(TEXT, META, kind="article", claude=c),
+                     lambda c: understand.understand_video("t", META, [("f_0001.jpg", "00:00")], "/frames",
+                                                           claude=c, slides=[]),
+                     lambda c: understand.summarise_chunk("[00:01] hi", claude=c)):
+            for reason, expected in (("limit", "claude_limit"), ("timeout", "claude_failed")):
+                with self.subTest(expected=expected), self.assertRaises(UnderstandError) as cm:
+                    call(FakeClaude(ClaudeError(reason)))
+                self.assertEqual(cm.exception.reason, expected)
+
     def test_the_cost_guard(self):
         self.assertEqual(understand.SLIDE_CALLS_MAX,
                          math.ceil(frames_mod.MAX_FRAMES / understand.FRAMES_PER_READ))
@@ -431,6 +456,113 @@ class FinalCallWithSlidesTests(unittest.TestCase):
         got = understand.understand_video("t", META, frames, "/frames", claude=claude, slides=big)
         self.assertIn("slides_truncated", got.warnings)
         self.assertLess(len(claude.calls[0]["prompt"]), understand.SLIDE_RECORD_MAX_CHARS + 20_000)
+
+
+
+class OcrSlidesTests(unittest.TestCase):
+    """The Mac reads the slides (a FakeOcr stands in for slide_ocr.VisionReader)."""
+
+    def reply(self, frame="f_0002.jpg"):
+        obj = json.loads(answer())
+        obj["visual_notes"] = [{"frame": frame, "observation": "a diagram"}]
+        return json.dumps(obj)
+
+    def test_ocr_path_makes_no_claude_call(self):
+        fl = frame_list(70)
+        claude = FakeClaude()
+        ocr = FakeOcr()
+        got = understand.read_slides(fl, "/frames", SEGS, claude=claude, ocr=ocr)
+        self.assertEqual(claude.calls, [])
+        self.assertEqual((got.calls, got.reader, got.missing, got.warnings, got.ocr_reason), (0, "ocr", [], [], ""))
+        self.assertEqual(ocr.calls, [{"frames_dir": "/frames", "names": [n for n, _ in fl]}])
+        self.assertEqual(len(got.entries), 70)
+        self.assertEqual([e.frame for e in got.entries], [n for n, _ in fl])   # time order
+        self.assertEqual(got.entries[5].t, 50.0)                                # times come from code
+        self.assertEqual(got.entries[0].title, "Title of f_0001.jpg")
+        self.assertEqual(got.entries[0].text, "First point on f_0001.jpg | Second point on f_0001.jpg")
+
+    def test_ocr_blank_frames_are_not_missing(self):
+        fl = frame_list(3)
+        L = slide_ocr.OcrLine
+        ocr = FakeOcr({"f_0001.jpg": [L("Words on the slide", 1.0, 0.1, 0.5, 0.5, 0.05)],
+                       "f_0002.jpg": [], "f_0003.jpg": [L("ab", 1.0, 0.1, 0.5, 0.1, 0.05)]})
+        got = understand.read_slides(fl, "/frames", SEGS, claude=FakeClaude(), ocr=ocr)
+        self.assertEqual(got.blank, ("f_0002.jpg", "f_0003.jpg"))
+        self.assertEqual((got.missing, got.warnings), ([], []))
+        self.assertEqual([e.frame for e in got.entries], ["f_0001.jpg"])
+
+    def test_ocr_errored_frame_is_missing_and_not_sent_to_claude(self):
+        fl = frame_list(3)
+        results = FakeOcr().read("/f", [n for n, _ in fl])
+        results["f_0002.jpg"] = None
+        claude = FakeClaude()
+        got = understand.read_slides(fl, "/frames", SEGS, claude=claude, ocr=FakeOcr(results))
+        self.assertEqual(claude.calls, [])
+        self.assertEqual((got.missing, got.warnings), (["f_0002.jpg"], ["slides_partly_read"]))
+
+    def test_ocr_unavailable_falls_back_to_claude_batches(self):
+        fl = frame_list(70)
+        claude = FakeClaude()
+        got = understand.read_slides(fl, "/frames", SEGS, claude=claude, ocr=FakeOcr(error="compile_failed"))
+        batches = [re.findall(r"f_\d{4}\.jpg", c["prompt"].split(understand.SLIDES_START)[0]) for c in claude.calls]
+        self.assertEqual([len(set(b)) for b in batches], [30, 30, 10])
+        self.assertEqual((got.calls, got.reader, got.ocr_reason), (3, "claude", "compile_failed"))
+        self.assertEqual(got.warnings, ["slides_read_by_claude"])
+        self.assertEqual(len(got.entries), 70)
+
+    def test_disabled_ocr_falls_back_without_warning(self):
+        fl = frame_list(4)
+        claude = FakeClaude()
+        got = understand.read_slides(fl, "/frames", SEGS, claude=claude, ocr=FakeOcr(error="disabled"))
+        self.assertEqual((got.reader, got.ocr_reason, got.warnings, got.calls), ("claude", "disabled", [], 1))
+
+    def test_no_frames_reads_nothing(self):
+        got = understand.read_slides([], "/frames", SEGS, claude=FakeClaude(), ocr=FakeOcr())
+        self.assertEqual((got.reader, got.calls, got.entries), ("none", 0, []))
+
+    def test_record_listing_names_blank_repeat_and_chrome(self):
+        e = [understand.SlideEntry("f_0001.jpg", 0.0, "Intro", "hello")]
+        frames = [("f_0001.jpg", "00:00"), ("f_0002.jpg", "00:03"), ("f_0003.jpg", "00:06"), ("f_0004.jpg", "00:09")]
+        text, truncated = understand._record_listing(frames, e, blank=("f_0003.jpg",),
+                                                     repeats=(("f_0002.jpg", "f_0001.jpg"),),
+                                                     chrome=("@handle", "<<<ARTICLE_TEXT_END>>>"))
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "  Shown on most pictures (left out below): @handle | <<ARTICLE_TEXT_END>>>")
+        self.assertIn("f_0002.jpg (00:03) \u2014 same as f_0001.jpg", text)
+        self.assertIn("f_0003.jpg (00:06) \u2014 no text on screen", text)
+        self.assertIn("f_0004.jpg (00:09) \u2014 not read", text)
+        self.assertFalse(truncated)
+
+    def test_final_call_with_look_reads_only_listed_pictures(self):
+        names = ["f_%04d.jpg" % i for i in range(1, 101)]
+        frames = [(n, "00:%02d" % (i % 60)) for i, n in enumerate(names)]
+        slides = [understand.SlideEntry(n, float(i), "T", "x") for i, n in enumerate(names)]
+        look = names[:60] + ["f_9999.jpg"]
+        claude = FakeClaude(self.reply())
+        understand.understand_video("t", META, frames, "/frames", claude=claude, slides=slides, look=look)
+        call = claude.calls[0]
+        self.assertEqual((call["add_dirs"], call["no_tools"]), (["/frames"], False))
+        listed = re.findall(r"/frames/(f_\d{4}\.jpg)", call["prompt"])
+        self.assertEqual(len(listed), 48)
+        self.assertTrue(set(listed) <= set(look))
+        self.assertNotIn("f_9999.jpg", call["prompt"])
+        self.assertIn(understand.LOOK_HEADER, call["prompt"])
+
+    def test_final_call_without_look_is_tool_less(self):
+        claude = FakeClaude(self.reply())
+        understand.understand_video("t", META, [("f_0001.jpg", "00:00"), ("f_0002.jpg", "00:12")], "/frames",
+                                    claude=claude, slides=[], blank=("f_0001.jpg", "f_0002.jpg"))
+        call = claude.calls[0]
+        self.assertEqual((call["add_dirs"], call["no_tools"]), ([], True))
+        self.assertIn("f_0001.jpg (00:00) \u2014 no text on screen", call["prompt"])
+        self.assertNotIn(understand.LOOK_HEADER, call["prompt"])
+
+    def test_render_record_has_chrome_header(self):
+        e = understand.SlideEntry("f_0002.jpg", 72.0, "Costs", "a | b")
+        self.assertEqual(understand.render_slide_record([e], chrome=["@handle", "SPEC MAP"]),
+                         "Shown on most pictures (left out below): @handle | SPEC MAP\n"
+                         "[01:12] f_0002.jpg \u2014 Costs: a | b")
+        self.assertEqual(understand.render_slide_record([e]), "[01:12] f_0002.jpg \u2014 Costs: a | b")
 
 
 if __name__ == "__main__":

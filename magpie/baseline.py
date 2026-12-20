@@ -67,14 +67,19 @@ class Material(NamedTuple):
     frames_dir: str
     duration: float
     slides: Tuple = ()       # understand.SlideEntry per picture that was written down
+    blank: Tuple = ()        # pictures with no text on screen
+    record: bool = False     # a slide record was made (the Mac's counts even with no entries)
 
 
 def material_from_prepared(p) -> Material:
     """Every frame with its written slide record; without a record, at most LOOK_FRAMES
     pictures that Claude opens itself."""
     slides = tuple(getattr(p, "slides", ()) or ())
-    frames = p.frames if slides else frames_mod.look_frames(p.frames)
-    return Material(list(p.segments), [(f.name, f.t) for f in frames], p.frames_dir, p.duration, slides)
+    record = bool(slides) or getattr(p, "slide_reader", "") == "ocr"
+    frames = p.frames if record else frames_mod.look_frames(p.frames)
+    blank = tuple(getattr(p, "slides_blank", ()) or ())
+    return Material(list(p.segments), [(f.name, f.t) for f in frames], p.frames_dir, p.duration, slides,
+                    blank, record)
 
 
 # ------------------------------------------------------------------ prompt
@@ -90,15 +95,17 @@ def build_prompt(material: Material, mission_text: str, error: str = "") -> str:
     topics = "\n".join("  - %s" % t for t in slugs)
     hours = material.duration >= 3600
     by_name = {e.frame: e for e in material.slides}
+    blank = set(material.blank)
+    has_record = bool(material.slides) or material.record
     frame_lines, size = [], 0
-    if material.frames and not material.slides:
+    if material.frames and not has_record:
         frame_lines.append("  (no slide record was made: open each file below with the Read tool to see it)")
         frame_lines += ["  - %s at %s  %s/%s" % (n, tr.fmt_time(t, hours), material.frames_dir.rstrip("/"), n)
                         for n, t in material.frames]
-    for n, t in (material.frames if material.slides else ()):
+    for n, t in (material.frames if has_record else ()):
         e = by_name.get(n)
         if e is None:
-            what = "not read"
+            what = "no text on screen" if n in blank else "not read"
         elif size > understand_mod.SLIDE_RECORD_MAX_CHARS:
             what = "see the transcript page"
         else:
@@ -113,7 +120,7 @@ def build_prompt(material: Material, mission_text: str, error: str = "") -> str:
            + "\n\nVideo length: %s\n\n%s\n%s\n\n"
            % (tr.fmt_time(material.duration, hours),
               "The key frames, each looked at and written down (file name, time, what is on it):"
-              if material.slides or not material.frames else
+              if has_record or not material.frames else
               "The key frames you may Read (file name, time, full path):", frames)
            + "<<<TRANSCRIPT_START>>>\n" + (transcript or "(no spoken words)") + note
            + "\n<<<TRANSCRIPT_END>>>\n")
@@ -368,12 +375,12 @@ def _run(path, kb_dir, force, emit, state, fail, finish, *, settings, runner, cl
             prompt = build_prompt(material, mission, error)
             with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
                 try:
-                    if material.frames and not material.slides:
+                    if material.frames and not (material.slides or material.record):
                         res = claude.run(prompt, add_dirs=[material.frames_dir], timeout=CLAUDE_TIMEOUT, cwd=cwd)
                     else:
                         res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
-                except ClaudeError:
-                    out["error"] = "claude_failed"
+                except ClaudeError as e:
+                    out["error"] = "claude_limit" if e.reason == "limit" else "claude_failed"
                     return
             try:
                 baseline, warns = validate_baseline(parse_baseline(res.text), material)

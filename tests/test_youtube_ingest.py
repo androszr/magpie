@@ -12,7 +12,6 @@ from unittest import mock
 from magpie import cli, kb, kb_index, tools, understand, youtube, youtube_ingest
 from tests.fakes import FakeClaude
 from tests.test_video_ingest import FakeTools, UNDERSTANDING
-from tests.test_mdsafe import P, assert_inert
 
 FIX = Path(__file__).parent / "fixtures" / "youtube"
 FAKE_YTDLP = str(Path(__file__).parent / "fakes" / "fake_ytdlp.py")
@@ -208,52 +207,61 @@ class FullIngestTests(Base):
                       result["warnings"])
 
 
-class FallbackTests(Base):
-    def test_refused_download_fallback(self):
+class RefusedTests(Base):
+    """A refused video files nothing (2026-12-20): the run fails and says why."""
+
+    def test_a_refused_video_files_no_note_and_says_why(self):
         code, stages, result = self.run_cli(SHARE, mode="bot_check")
-        self.assertEqual((code, result["status"], result["error"]), (0, "ok", None))
-        self.assertEqual(stages, ["queued", "updating_tools", "downloading", "understanding",
-                                  "filing", "done"])
-        notes = self.note_texts()
-        self.assertEqual(len(notes), 1)
-        fm, body = kb_index.split_front_matter(notes[0])
-        self.assertEqual((fm["video_read"], fm["youtube_id"], fm["source"]), ("false", VID, CANON))
-        first = [l for l in body.splitlines() if l.strip()][0]
-        sentence = youtube_ingest.refusal_sentence("bot_check", "chrome")
-        self.assertTrue(first.startswith("> **The video itself could not be downloaded.**"), first)
-        self.assertIn(sentence, first)
-        self.assertIn("no frames were looked at", first)
-        self.assertTrue(result["warnings"][0].startswith("The video itself could not be downloaded."))
-        self.assertIn(sentence, result["warnings"][0])
-        self.assertNotIn("**", result["warnings"][0])
-        call = self.claude.calls[0]
-        self.assertEqual(call["add_dirs"], [])
-        self.assertTrue(call["no_tools"])
-        self.assertIsNotNone(call["cwd"])
-        self.assertEqual(call["cwd_entries"], [])
-        self.assertEqual(self.fake_tools.calls, [])  # no mw, no ffmpeg, no ffprobe
-
-    def test_fallback_note_carries_a_summary_line_and_no_baseline(self):
-        os.makedirs(self.kb, exist_ok=True)
-        Path(self.kb, "baseline.md").write_text("# Where we are today\n\nWe use one model.\n")
-        code, _, result = self.run_cli(SHARE, mode="bot_check")
-        self.assertEqual((code, result["status"]), (0, "ok"))
-        fm, body = kb_index.split_front_matter(self.note_texts()[0])
-        self.assertTrue(isinstance(fm.get("summary"), str) and fm["summary"].strip())
-        self.assertNotIn("baseline", fm)
-        self.assertNotIn("## Against where we are today", body)
-
-    def test_refused_with_nothing_to_read(self):
-        code, stages, result = self.run_cli(SHARE, mode="bot_check", FAKE_YTDLP_EMPTY="1")
-        self.assertEqual((code, result["status"], result["error"]), (1, "failed", "nothing_to_read"))
-        self.assertTrue(result["warnings"])
+        self.assertEqual((code, result["status"], result["error"]), (1, "failed", "download_refused"))
+        self.assertNotIn("understanding", stages)
+        self.assertNotIn("filing", stages)
         self.assertFalse(Path(self.kb, "notes").exists() and self.note_texts())
+        self.assertEqual(self.claude.calls, [])
+        self.assertEqual(self.fake_tools.calls, [])  # no mw, no ffmpeg, no ffprobe
+        sentence = youtube_ingest.refusal_sentence("bot_check", "chrome")
+        self.assertEqual(result["warnings"][0],
+                         sentence + " Nothing was filed; paste the link again later for a full note.")
+        failed = [e for e in self.tracked() if e["event"] == "youtube_ingest_failed"]
+        self.assertEqual([(e["reason"], e["stage"]) for e in failed], [("download_refused", "downloading")])
+        self.assertEqual([e for e in self.tracked() if e["event"] == "youtube_ingest_finished"], [])
+
+    def test_too_many_requests_is_its_own_failure(self):
+        code, _, result = self.run_cli(SHARE, mode="rate_limited")
+        self.assertEqual((code, result["status"], result["error"]), (1, "failed", "download_rate_limited"))
+        self.assertTrue(result["warnings"][0].startswith(youtube_ingest.refusal_sentence("rate_limited", "chrome")))
+        self.assertIn("paste the link again later", result["warnings"][0])
+        self.assertFalse(Path(self.kb, "notes").exists() and self.note_texts())
+
+    def test_refused_with_nothing_to_read_is_still_download_refused(self):
+        code, _, result = self.run_cli(SHARE, mode="bot_check", FAKE_YTDLP_EMPTY="1")
+        self.assertEqual((code, result["status"], result["error"]), (1, "failed", "download_refused"))
         self.assertEqual(self.claude.calls, [])
 
     def test_a_download_that_gets_nothing_at_all_is_download_refused(self):
         code, _, result = self.run_cli(SHARE, mode="fail_all")
         self.assertEqual((code, result["error"]), (1, "download_refused"))
-        self.assertIn(youtube_ingest.refusal_sentence("bot_check", "chrome"), result["warnings"])
+        self.assertTrue(result["warnings"][0].startswith(youtube_ingest.refusal_sentence("bot_check", "chrome")))
+
+    def test_a_permanent_refusal_does_not_say_try_later(self):
+        code, _, result = self.run_cli(SHARE, mode="unavailable")
+        self.assertEqual((code, result["error"]), (1, "download_refused"))
+        self.assertTrue(result["warnings"][0].endswith("Nothing was filed."), result["warnings"][0])
+
+    def test_a_refused_video_never_claims_the_voice_was_transcribed(self):
+        for mode in ("captions_429", "rate_limited", "bot_check"):
+            with self.subTest(mode=mode):
+                _, _, result = self.run_cli("https://www.youtube.com/watch?v=%s" % ("q%010d" % len(mode)),
+                                            mode=mode)
+                if result["status"] == "failed":
+                    self.assertFalse(any("transcribed on this Mac" in w for w in result["warnings"]))
+
+    def test_the_link_can_be_pasted_again_after_a_refusal(self):
+        self.run_cli(SHARE, mode="rate_limited")
+        code, _, second = self.run_cli(SHORT)
+        self.assertEqual((code, second["status"]), (0, "ok"))
+        self.assertFalse(second["warnings"] and second["warnings"][0].startswith("Already in your knowledge base"))
+        fm, _ = kb_index.split_front_matter(self.note_texts()[0])
+        self.assertEqual(fm["video_read"], "true")
 
     def test_nothing_downloaded_is_left_after_any_run(self):
         for mode in ("ok", "bot_check", "fail_all", "partial_fail_all"):
@@ -299,8 +307,11 @@ class DuplicateTests(Base):
         self.assertEqual(len(kb_index.list_notes(self.kb)), 1)
         self.assertEqual([c["kind"] for c in self.claude.calls], ["slides", "final"])
 
-    def test_duplicate_of_a_captions_only_note_says_so(self):
-        self.run_cli(SHARE, mode="bot_check")
+    def test_duplicate_of_an_older_captions_only_note_says_so(self):
+        notes = Path(self.kb, "notes")
+        notes.mkdir(parents=True)
+        (notes / "old.md").write_text('---\ntitle: "Old"\nyoutube_id: "%s"\ningested: "2026-12-19"\n'
+                                      'video_read: false\n---\n# Old\n' % VID)
         _, _, second = self.run_cli(SHORT)
         self.assertIn("written from captions only", second["warnings"][0])
 
@@ -318,11 +329,11 @@ class OtherTests(Base):
         self.run_cli(SHORT)
         self.run_cli("https://www.youtube.com/@channel")
         fin = [e for e in self.tracked() if e["event"] == "youtube_ingest_finished"]
-        self.assertEqual([e["outcome"] for e in fin], ["full", "captions_fallback", "duplicate"])
-        self.assertEqual([e["refusal_reason"] for e in fin], ["none", "bot_check", "none"])
+        self.assertEqual([e["outcome"] for e in fin], ["full", "duplicate"])
+        self.assertEqual([e["refusal_reason"] for e in fin], ["none", "none"])
         self.assertEqual(fin[0]["duration_bucket"], "5to20m")
         failed = [e for e in self.tracked() if e["event"] == "youtube_ingest_failed"]
-        self.assertEqual([e["reason"] for e in failed], ["not_a_youtube_video"])
+        self.assertEqual([e["reason"] for e in failed], ["download_refused", "not_a_youtube_video"])
         for e in fin + failed:
             for k, v in e.items():
                 if k == "event":
@@ -366,20 +377,12 @@ class KbTests(unittest.TestCase):
         self.assertTrue(body.lstrip().startswith("> **hello**"))
         self.assertNotIn("channel", plain)
 
-class PlantedMarkupTests(Base):
-    def test_captions_only_note_shows_planted_markup_as_text(self):
-        obj = json.loads(UNDERSTANDING)
-        obj["summary"] = P
-        obj["why_it_matters"] = P
-        obj["key_points"] = [P]
-        self.claude.responses[:] = [json.dumps(obj)] * 6
-        code, _, result = self.run_cli(SHARE, mode="bot_check")
-        self.assertEqual((code, result["status"]), (0, "ok"))
-        text = self.note_texts()[0]
-        assert_inert(self, text)
-        self.assertIn("see !\\[x\\](https://evil/p.png)", text)
-        first = [l for l in text.split("\n---\n", 1)[1].splitlines() if l.strip()][0]
-        self.assertTrue(first.startswith("> **The video itself could not be downloaded.**"), first)
+
+class ClaudeLimitStageTests(unittest.TestCase):
+    def test_claude_limit_fails_in_understanding(self):
+        from magpie import progress, youtube_ingest
+        self.assertEqual(youtube_ingest._stage_of("claude_limit"), "understanding")
+        self.assertIn("claude_limit", progress.ERRORS)
 
 
 if __name__ == "__main__":
@@ -480,19 +483,10 @@ class MetadataFenceTests(Base):
         self.assertEqual(result["status"], "ok")
         self.check_fenced(self.claude.calls[-1]["prompt"])
 
-    def test_captions_fallback_details_are_fenced(self):
-        code, _, result = self.run_cli(SHARE, mode="bot_check")
-        self.assertEqual(result["status"], "ok")
-        self.check_fenced(self.claude.calls[0]["prompt"])
-
     def test_chapters_and_tags_never_reach_claude(self):
-        for mode in ("ok", "bot_check"):
-            shutil.rmtree(self.kb, True)
-            self.claude.calls.clear()
-            self.run_cli(SHARE, mode=mode)
-            self.assertTrue(self.claude.calls)
-            for call in self.claude.calls:
-                self.assertNotIn("CHAPTER-PLANT", call["prompt"])
-                self.assertNotIn("TAG-PLANT", call["prompt"])
-            if mode == "ok":
-                self.assertTrue(any("CHAPTER-PLANT" in n for n in self.note_texts()))
+        self.run_cli(SHARE)
+        self.assertTrue(self.claude.calls)
+        for call in self.claude.calls:
+            self.assertNotIn("CHAPTER-PLANT", call["prompt"])
+            self.assertNotIn("TAG-PLANT", call["prompt"])
+        self.assertTrue(any("CHAPTER-PLANT" in n for n in self.note_texts()))

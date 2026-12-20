@@ -113,11 +113,15 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   picture every `FLOOR_SECONDS` 3, 1568 px, a cap that grows with the video
   (`frame_cap`: 20 a minute, 120 to 2,400; backup pictures thinned first),
   pictures paired with `showinfo` times, a count mismatch is `frames_failed`).
-  `understand.read_slides` has Claude (`--tools Read --add-dir <frames>`) read
-  every picture, 30 per call, beside the transcript of the same moment and
-  write down each slide's words; the final note call gets that record with no
-  tools, names frames; code supplies times. Only when no record could be made
-  does the final call (and the baseline call) Read at most `LOOK_FRAMES` 48
+  `understand.read_slides` reads every picture on the Mac with Apple Vision
+  through `magpie.slide_ocr` (a Swift helper, `magpie/ocr/ocr_frames.swift`,
+  compiled on first use into `<settings folder>/tools/slide-ocr-<key>/`; plan
+  `plans/2026-12-20-on-device-slide-ocr.md`), and code builds the record (chrome
+  removed, column order, title, repeats collapsed); the final note call gets that
+  record and may Read at most `LOOK_FRAMES` 48 diagram-like or text-poor pictures;
+  code supplies times. Only when the helper is unavailable does Claude
+  (`--tools Read --add-dir <frames>`) read the slides, 30 per call; when no record
+  could be made at all, the final call (and the baseline call) Read at most 48
   pictures itself. The record is kept on the transcript page under `## On screen`.
   Transcripts over 60,000 characters are summarised in 40,000-character pieces
   (at most 8). Decisions: ffmpeg 9 removed `-vsync`, so the pass uses
@@ -146,9 +150,9 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   (which already does the weekly update; a failed update is a warning), and calls
   `video.ingest_video` with the info JSON as metadata, captions as context after the
   transcript, and `extra_front_matter` (`youtube_id, channel, duration, duration_seconds,
-  upload_date, video_read`). A refused download that left info or captions files a
-  captions-only note with a banner and `video_read: false`; no captions and no description
-  is `nothing_to_read`. The item's own details (title, author or channel, date, site, duration) reach Claude between `<<<ITEM_DETAILS_START>>>`/`<<<ITEM_DETAILS_END>>>` through `understand.details_block`, explained as untrusted, in all three prompt builders; chapters and tags never enter a note prompt. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
+  upload_date, video_read`). A refused video files nothing (2026-12-20): the run
+  fails `download_rate_limited` (YouTube's 429) or `download_refused`, with the plain reason
+  and "paste the link again later"; a description-only note read as a real one. The item's own details (title, author or channel, date, site, duration) reach Claude between `<<<ITEM_DETAILS_START>>>`/`<<<ITEM_DETAILS_END>>>` through `understand.details_block`, explained as untrusted, in all three prompt builders; chapters and tags never enter a note prompt. Work happens in a `magpie-yt-*` folder removed in a `finally`. A
   repeat is reported, never re-filed (no `--refresh`). Tests fake the seams through
   `youtube_ingest.SEAMS`.
 - Baseline role (plan `goals/2026-12-19-magpie-foundation/plans/08-baseline.md`,
@@ -167,9 +171,7 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   gain the optional `## Against where we are today` section, and an article keeps its full text
   in `notes/<stem>.source.md` (written first, so a note never links to a missing file;
   `kb_index.list_notes` skips it like the transcript). Notes filed earlier keep their shape and
-  are not backfilled. The `youtube_ingest` captions fallback uses its own prompt: it files a
-  summary line (derived from the summary when the answer has none) and whatever names or
-  tags the answer carries, never a baseline relation.
+  are not backfilled.
 - Search index (plan `goals/2026-12-19-kb-upscale/plans/12-kb-index.md`, 2026-12-19):
   `magpie.kb_db` keeps a derived SQLite FTS5 index outside the knowledge base
   (`~/Library/Application Support/Magpie/index/<sha1 of kb path>.sqlite`, `MAGPIE_INDEX_DIR`
@@ -324,6 +326,10 @@ Decisions, all 2026-12-19:
   `.claude/skills/buildidea/PREFLIGHT-mac-python.md` (checks M1-M13; BLOCK only
   where `tests/test_hermetic.py` would fail), plan
   `plans/2026-12-19-mac-python-preflight-profile.md`.
+- Slide text is read on the Mac (2026-12-20, `on-device-slide-ocr`): ~60 Opus
+  slide-reading calls for two talks used up the five-hour Claude limit; on 24 frames of
+  that talk Vision OCR recalled 98% of the tokens Claude wrote. The Claude batch reader
+  stays only as the fallback.
 
 ## Conventions
 

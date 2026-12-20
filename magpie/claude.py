@@ -3,13 +3,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict
 
 from magpie.tools import TimeoutExpired, default_runner
 
-REASONS = ("missing", "timeout", "exit_nonzero", "bad_output", "is_error")
+REASONS = ("missing", "timeout", "exit_nonzero", "bad_output", "is_error", "limit")
+
+# The CLI's own refusal when the person's usage or rate limit is reached, e.g.
+# "You've hit your 5-hour limit · resets 6:10pm (Europe/Warsaw)" (a 429). Read only from an
+# answer the CLI marked as an error; a plain-text refusal needs the stricter pattern.
+_LIMIT_TEXT = re.compile(r"hit your [^\n]{0,40}limit|usage limit|rate limit", re.I)
+_LIMIT_PLAIN = re.compile(r"hit your [^\n]{0,40}limit|usage limit reached", re.I)
 
 STRIPPED_ENV = (
     "ANTHROPIC_API_KEY",
@@ -77,20 +84,35 @@ class SubprocessClaude:
             raise ClaudeError("missing")
         except TimeoutExpired:
             raise ClaudeError("timeout")
-        if proc.returncode != 0:
-            raise ClaudeError("exit_nonzero")
         try:
             raw = json.loads(proc.stdout)
         except (ValueError, TypeError):
-            raise ClaudeError("bad_output")
+            raw = None
+        if proc.returncode != 0:
+            plain = raw is None and bool(_LIMIT_PLAIN.search(
+                ((proc.stdout or "") + "\n" + (proc.stderr or ""))[:2000]))
+            raise ClaudeError("limit" if is_limit(raw) or plain else "exit_nonzero")
         if not isinstance(raw, dict):
             raise ClaudeError("bad_output")
         if raw.get("is_error") is True:
-            raise ClaudeError("is_error")
+            raise ClaudeError("limit" if is_limit(raw) else "is_error")
         text = raw.get("result")
         if not isinstance(text, str):
             raise ClaudeError("bad_output")
         return ClaudeResult(text=text, raw=raw)
+
+
+def is_limit(raw: Any) -> bool:
+    """True when the child's JSON answer is the usage or rate limit refusal: a 429, or an answer
+    marked is_error whose text says so."""
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("api_error_status") == 429:
+        return True
+    if raw.get("is_error") is not True:
+        return False
+    text = raw.get("result")
+    return isinstance(text, str) and bool(_LIMIT_TEXT.search(text))
 
 
 def extract_json(text: str) -> Dict[str, Any]:

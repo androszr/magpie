@@ -442,6 +442,7 @@ final class LibraryStoreTests: XCTestCase {
             ("nothing_retrieved", "Nothing in the knowledge base matches this question."),
             ("nothing_cited", "The notes do not answer this.\nPricing"),
             ("claude_failed", "The Mac's Claude program could not be reached. Open Doctor."),
+            ("claude_limit", "Claude's usage limit is reached; try again after it resets."),
             ("invalid_output", "Something went wrong. Try again."),
             ("surprise", "Something went wrong. Try again."),
         ] {
@@ -501,6 +502,17 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(store.tab, .browse)
         XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
         XCTAssertTrue(events.all.contains { $0.0 == "library_note_opened" && $0.1["via"] == "citation" })
+    }
+
+    func testAFiledNoteShownFromThePopoverOpensInBrowse() async {
+        routeDefault()
+        let store = makeStore()
+        store.tab = .ask
+        store.show(path: "/kb/notes/second.md")
+        await store.waitForSelection()
+        XCTAssertEqual(store.tab, .browse)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        XCTAssertTrue(events.all.contains { $0.0 == "library_note_opened" && $0.1["via"] == "job" })
     }
 
     func testDigestRunsThroughTheSameMachine() async {

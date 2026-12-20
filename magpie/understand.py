@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import re
 import tempfile
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from magpie import entities, prompts, transcribe as tr
+from magpie import entities, prompts, slide_ocr, transcribe as tr
+from magpie import frames as frames_mod
 from magpie.claude import ClaudeError, extract_json
 from magpie import topics as topics_mod
 
@@ -28,6 +30,11 @@ class UnderstandError(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+def claude_failure(e: ClaudeError) -> UnderstandError:
+    """claude_limit when the person's Claude usage limit refused the call, else claude_failed."""
+    return UnderstandError("claude_limit" if e.reason == "limit" else "claude_failed")
 
 
 @dataclass
@@ -340,8 +347,8 @@ def understand(text: str, meta: Dict[str, Any], *, kind: str, claude,
         with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
             try:
                 res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
-            except ClaudeError:
-                raise UnderstandError("claude_failed")
+            except ClaudeError as e:
+                raise claude_failure(e)
         try:
             result = _validate(extract_json(res.text), meta, known_names=known_names,
                                baseline_given=bool(baseline_text and baseline_text.strip()))
@@ -376,9 +383,16 @@ class SlideEntry(NamedTuple):
 
 class SlideRead(NamedTuple):
     entries: List[SlideEntry]
-    calls: int
+    calls: int                  # real claude.run calls (0 when the Mac read the slides)
     missing: List[str]
     warnings: List[str]
+    reader: str = "claude"      # ocr | claude | none
+    blank: Tuple = ()           # frames with no text on screen (no entry, not missing)
+    repeats: Tuple = ()         # (frame, earlier frame it repeats)
+    chrome: Tuple = ()          # text shown on most pictures, left out of every entry
+    look: Tuple = ()            # pictures the final note call may still open
+    ocr_reason: str = ""        # why the Mac could not read them (slide_ocr.REASONS), else ""
+    ocr_ms: int = 0
 
 
 def _slide_line(ts: str, entry: SlideEntry) -> str:
@@ -388,8 +402,17 @@ def _slide_line(ts: str, entry: SlideEntry) -> str:
     return "[%s] %s \u2014 %s" % (ts, entry.frame, body)
 
 
-def render_slide_record(entries: Sequence[SlideEntry], hours: bool = False) -> str:
-    return "\n".join(_slide_line(tr.fmt_time(e.t, hours), e) for e in entries)
+CHROME_HEADER = "Shown on most pictures (left out below): "
+
+
+def chrome_line(chrome: Sequence[str]) -> str:
+    return CHROME_HEADER + defang_markers(" | ".join(_clean_line(c) for c in chrome)) if chrome else ""
+
+
+def render_slide_record(entries: Sequence[SlideEntry], hours: bool = False, chrome: Sequence[str] = ()) -> str:
+    lines = [chrome_line(chrome)] if chrome else []
+    lines += [_slide_line(tr.fmt_time(e.t, hours), e) for e in entries]
+    return "\n".join(lines)
 
 
 def _clean_slide_text(value: Any) -> str:
@@ -458,12 +481,45 @@ def build_slides_prompt(batch: Sequence[Tuple[str, float]], frames_dir: str, tra
 
 
 def read_slides(frames: Sequence[Tuple[str, float]], frames_dir: str, segments: Sequence[tr.Segment],
-                *, claude, progress=None) -> SlideRead:
-    """Write down the words on every frame, FRAMES_PER_READ at a time, beside what was said then.
-
-    A batch that cannot be read is counted missing and reading goes on: never raises.
+                *, claude, progress=None, ocr=None) -> SlideRead:
+    """Write down the words on every frame. With `ocr` (a slide_ocr.VisionReader) the Mac reads
+    them and no Claude call is made; when it is unavailable, or without one, Claude reads them
+    FRAMES_PER_READ at a time, beside what was said then. Raises only
+    UnderstandError("claude_limit"), when Claude's usage limit refuses a batch: reading stops there.
     """
     frames = list(frames)
+    if not frames:
+        return SlideRead([], 0, [], [], reader="none")
+    reason, ms = "", 0
+    if ocr is not None:
+        if progress is not None:
+            progress.progress("understanding", "reading the slides on this Mac: %d pictures" % len(frames))
+        started = time.monotonic()
+        try:
+            got = ocr.read(frames_dir, [n for n, _ in frames])
+            rec = slide_ocr.build_record(frames, got, max_chars=SLIDE_TEXT_MAX_CHARS)
+        except slide_ocr.OcrUnavailable as e:
+            reason = e.reason
+            ms = int((time.monotonic() - started) * 1000)
+        else:
+            ms = int((time.monotonic() - started) * 1000)
+            times = dict(frames)
+            entries = [SlideEntry(n, times[n], title, text) for n, _, title, text in rec.slides]
+            return SlideRead(entries, 0, list(rec.missing), ["slides_partly_read"] if rec.missing else [],
+                             reader="ocr", blank=tuple(rec.blank),
+                             repeats=tuple((n, rec.repeats[n]) for n, _ in frames if n in rec.repeats),
+                             chrome=tuple(rec.chrome), look=tuple(rec.look), ocr_ms=ms)
+    read = _read_slides_with_claude(frames, frames_dir, segments, claude=claude, progress=progress)
+    warnings = list(read.warnings)
+    if reason and reason != "disabled":
+        warnings.append("slides_read_by_claude")
+    return read._replace(warnings=warnings, ocr_reason=reason, ocr_ms=ms)
+
+
+def _read_slides_with_claude(frames: List[Tuple[str, float]], frames_dir: str,
+                             segments: Sequence[tr.Segment], *, claude, progress=None) -> SlideRead:
+    """Claude reads FRAMES_PER_READ pictures a call; a batch that cannot be read is counted
+    missing and reading goes on."""
     entries: List[SlideEntry] = []
     missing: List[str] = []
     warnings: List[str] = []
@@ -487,7 +543,10 @@ def read_slides(frames: Sequence[Tuple[str, float]], frames_dir: str, segments: 
             try:
                 with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
                     res = claude.run(prompt, add_dirs=[frames_dir], timeout=SLIDES_TIMEOUT, cwd=cwd)
-            except ClaudeError:
+            except ClaudeError as e:
+                if e.reason == "limit":
+                    # Every further batch would be refused too, and each refusal still costs.
+                    raise UnderstandError("claude_limit")
                 break
             try:
                 got = _slide_entries(extract_json(res.text), batch)
@@ -515,16 +574,23 @@ def _video_head(section: int) -> str:
     return prompts.load("video.md").split("=====CHUNK=====\n")[section]
 
 
-def _record_listing(frames: Sequence[Tuple[str, str]], slides: Sequence[SlideEntry]) -> Tuple[str, bool]:
+def _record_listing(frames: Sequence[Tuple[str, str]], slides: Sequence[SlideEntry], blank: Sequence[str] = (),
+                    repeats: Sequence[Tuple[str, str]] = (), chrome: Sequence[str] = ()) -> Tuple[str, bool]:
     """The slide record for the final prompt, capped; (text, truncated)."""
     by_name = {e.frame: e for e in slides}
-    lines: List[str] = []
-    size = 0
+    blank_set = set(blank)
+    same = dict(repeats)
+    lines: List[str] = ["  " + chrome_line(chrome)] if chrome else []
+    size = sum(len(line) + 1 for line in lines)
     truncated = False
     for n, ts in frames:
         e = by_name.get(n)
-        if truncated or e is None:
-            line = "  - %s (%s) \u2014 %s" % (n, ts, "not read" if e is None else "see the transcript page")
+        if e is None:
+            what = ("no text on screen" if n in blank_set else
+                    "same as %s" % same[n] if n in same else "not read")
+            line = "  - %s (%s) \u2014 %s" % (n, ts, what)
+        elif truncated:
+            line = "  - %s (%s) \u2014 see the transcript page" % (n, ts)
         else:
             line = "  - " + _slide_line(ts, e._replace(title=defang_markers(e.title),
                                                         text=defang_markers(e.text)))
@@ -536,15 +602,32 @@ def _record_listing(frames: Sequence[Tuple[str, str]], slides: Sequence[SlideEnt
     return "\n".join(lines), truncated
 
 
+LOOK_HEADER = ("Pictures to open with the Read tool (they hold diagrams or little text; "
+               "describe what the picture shows):")
+
+
+def look_names(frames: Sequence[Tuple[str, str]], look: Sequence[str]) -> List[str]:
+    """The offered frames named in `look`, at most frames.LOOK_FRAMES of them."""
+    offered = {n for n, _ in frames}
+    return [n for n in dict.fromkeys(look) if n in offered][:frames_mod.LOOK_FRAMES]
+
+
 def build_video_prompt(context: str, meta: Dict[str, Any], frames: Sequence[Tuple[str, str]],
                        frames_dir: str, error: str = "",
                        slides: Optional[Sequence[SlideEntry]] = None,
                        known_names: Optional[Dict[str, List[str]]] = None,
-                       baseline_text: Optional[str] = None) -> str:
+                       baseline_text: Optional[str] = None, blank: Sequence[str] = (),
+                       repeats: Sequence[Tuple[str, str]] = (), chrome: Sequence[str] = (),
+                       look: Sequence[str] = ()) -> str:
     """frames: (file name, "mm:ss"). context: transcript lines or chunk points, plus description."""
     head = _understand_head(known_names, baseline_text)
     if slides is not None:
-        listing, _ = _record_listing(frames, slides)
+        listing, _ = _record_listing(frames, slides, blank, repeats, chrome)
+        names = look_names(frames, look)
+        if names:
+            ts = dict(frames)
+            listing += ("\n\n" + LOOK_HEADER + "\n"
+                        + "\n".join("  - %s (%s) %s/%s" % (n, ts[n], frames_dir.rstrip("/"), n) for n in names))
     else:
         listing = ("(no slide record was made: open each file below with the Read tool to see it)\n"
                    + "\n".join("  - %s  (%s)  %s/%s" % (n, t, frames_dir.rstrip("/"), n) for n, t in frames))
@@ -561,9 +644,12 @@ def build_video_prompt(context: str, meta: Dict[str, Any], frames: Sequence[Tupl
 def understand_video(context: str, meta: Dict[str, Any], frames: Sequence[Tuple[str, str]],
                      frames_dir: str, *, claude, slides: Optional[Sequence[SlideEntry]] = None,
                      known_names: Optional[Dict[str, List[str]]] = None,
-                     baseline_text: Optional[str] = None) -> Understanding:
-    """One final pass. With `slides` (the written record) Claude gets no tools at all;
-    without, it may Read the frames folder and nothing else.
+                     baseline_text: Optional[str] = None, blank: Sequence[str] = (),
+                     repeats: Sequence[Tuple[str, str]] = (), chrome: Sequence[str] = (),
+                     look: Sequence[str] = ()) -> Understanding:
+    """One final pass. With `slides` (the written record) Claude gets no tools at all, unless
+    `look` names pictures to open (at most frames.LOOK_FRAMES): then, as without a record, it may
+    Read the frames folder and nothing else.
 
     Empty or unusable visual notes while frames exist cost one retry, then the
     warning no_visual_notes; the note is still filed.
@@ -571,20 +657,21 @@ def understand_video(context: str, meta: Dict[str, Any], frames: Sequence[Tuple[
     names = [n for n, _ in frames]
     error = ""
     warnings: List[str] = []
-    if slides is not None and names and _record_listing(frames, slides)[1]:
+    if slides is not None and names and _record_listing(frames, slides, blank, repeats, chrome)[1]:
         warnings.append("slides_truncated")
+    opens = bool(names) and (slides is None or bool(look_names(frames, look)))
     result: Optional[Understanding] = None
     for attempt in (0, 1):
         prompt = build_video_prompt(context, meta, frames, frames_dir, error, slides,
-                                    known_names, baseline_text)
+                                    known_names, baseline_text, blank, repeats, chrome, look)
         with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
             try:
-                if names and slides is None:
+                if opens:
                     res = claude.run(prompt, add_dirs=[frames_dir], timeout=VIDEO_TIMEOUT, cwd=cwd)
                 else:
                     res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
-            except ClaudeError:
-                raise UnderstandError("claude_failed")
+            except ClaudeError as e:
+                raise claude_failure(e)
         try:
             got = _validate(extract_json(res.text), meta, frames=names, known_names=known_names,
                             baseline_given=bool(baseline_text and baseline_text.strip()))
@@ -636,8 +723,8 @@ def summarise_chunk(piece: str, *, claude) -> List[Tuple[str, str]]:
         with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
             try:
                 res = claude.run(prompt, timeout=CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
-            except ClaudeError:
-                raise UnderstandError("claude_failed")
+            except ClaudeError as e:
+                raise claude_failure(e)
         try:
             return _points_text(extract_json(res.text))
         except (ClaudeError, ValueError) as e:

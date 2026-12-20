@@ -75,10 +75,12 @@ redirect without a target), `too_large` (page over 5,000,000 bytes),
 `unsupported_content` (not `text/html` or `application/xhtml+xml`), `no_text`
 (under 200 characters of readable text), `tool_missing`, `fetch_failed`
 (timeout, DNS, connection, or more than 5 redirects), `extract_failed`,
-`download_refused` (YouTube gave nothing at all), `not_a_youtube_video` (a playlist,
-channel or malformed YouTube link), `nothing_to_read` (the download was refused and
-there were no captions and no description), `transcribe_failed`, `transcribe_model_not_local`,
-`frames_failed`, `claude_failed`,
+`download_refused` (YouTube refused the video; nothing is filed), `download_rate_limited`
+(YouTube said too many requests; nothing is filed, try again later), `not_a_youtube_video` (a playlist,
+channel or malformed YouTube link), `nothing_to_read` (no longer sent since 2026-12-20; kept so
+older job history still reads), `transcribe_failed`, `transcribe_model_not_local`,
+`frames_failed`, `claude_failed`, `claude_limit` (Claude's usage or rate limit refused the call; retry after it
+resets; slide reading stops at the first refusal),
 `invalid_claude_output` (Claude's answer unreadable twice), `kb_write_failed`, `baseline_exists`, `baseline_invalid`, `baseline_needs_video`,
 `internal` (an unexpected exception, or an ingester returning a result outside
 this contract; the cause on stderr), `unknown_base` (above).
@@ -151,7 +153,7 @@ Another existing file type is `unsupported_input`; a missing file is `not_found`
   demuxer tried the file; a damaged mp4 or mkv stays `unsupported_content`). Checked before any sound or picture is read.
   Every ffmpeg and ffprobe call passes `-protocol_whitelist file -format_whitelist
   mov,matroska` (`magpie.media_input`).
-- Also `tool_missing` (ffmpeg or ffprobe absent), `claude_failed`,
+- Also `tool_missing` (ffmpeg or ffprobe absent), `claude_failed`, `claude_limit`,
   `invalid_claude_output`, `kb_write_failed`.
 - Warnings: `no_audio` (no sound track, frames only), `no_speech`,
   `transcript_from_captions`, `transcript_truncated` (more than 8 pieces of
@@ -159,24 +161,48 @@ Another existing file type is `unsupported_input`; a missing file is `not_found`
   `no_visual_notes`, `slides_partly_read` (some pictures could not be read; their
   slides are missing from the record), `slides_truncated` (the slide record passed
   to the final call was over 200,000 characters: the last slides went by time only),
-  `frames_thinned` (ffmpeg cut more pictures than the cap allows).
+  `frames_thinned` (ffmpeg cut more pictures than the cap allows),
+  `slides_read_by_claude` (the Mac could not read the slides itself, so Claude read the pictures).
 
 Frames: ffmpeg scene detection on a small change (`gt(scene,0.1)`, at most one a
 second), `mpdecimate` to drop a repeat of the same picture, and a backup picture
 every 3 s, 1568 px wide. The cap grows with the video (`frame_cap`: twenty a minute,
 never fewer than 120, never more than 2,400); over it the 3-second backup
 pictures go first, slide changes last (first and last picture always kept). Every
-kept picture is then read by Claude in batches of 30 (`--tools Read --add-dir
-<frames>`, at most 80 batches per video) beside the transcript lines of the same
-time, and the words on each slide are written down. The final note call gets that
-slide record, no tools and no folder; it names frames by file name, and code
-supplies each time. When no record could be made (every batch failed) it Reads
-at most `LOOK_FRAMES` (48) pictures itself, backup pictures dropped first. A transcript up to 60,000 characters goes in one pass;
+kept picture is then read on the Mac by Apple's text recognition in one helper run
+(`magpie/ocr/ocr_frames.swift`, compiled once with `xcrun swiftc -O` into `<settings
+folder>/tools/slide-ocr-<first 16 hex of the source's sha256>/` and reused; accurate
+level, Polish and English, no network, only the listed files). The helper prints one
+JSON line per picture as it finishes, so a run cut short keeps what it read. It reads
+the first picture alone (Vision warms up for up to minutes; requests made meanwhile
+fail) and tries a failed picture once more. The pictures a run did not read (never
+reached, or an error) get one more run of their own; if fewer than half of all pictures
+are read after that, Claude reads the slides (below), otherwise the rest are
+`missing`. The helper run's timeout is 600 s plus 2 s a picture, at most 5,400 s. Code
+builds the record: lines under 0.4 confidence dropped; a line on more than 40% of the
+pictures (a handle, a logo, a side menu), counting OCR variants of it (a leading `×`/`X`
+dropped, then difflib ratio at least 0.85 with the same digits), is listed once at the
+top and left out of every slide; the largest line in the top 30% is the title; the
+other lines are read column by column, left column first; a picture with no words gets
+no entry (`no text on screen`); a picture whose title and lines match the previous
+entry's up to OCR slips (ratio at least 0.85 each, same line count, same digits) is not
+repeated (`same as …`). No Claude call reads slides. The final note call gets that
+record and may Read at most `LOOK_FRAMES` (48) pictures chosen as unread, then
+diagram-like, then with little text, then with none (a run of such pictures by its
+first); it names frames by file name, and code supplies each time. Only when the helper
+cannot be built or run, or read fewer than half the pictures (no developer tools, a compile or run
+failure, a timeout, unreadable output; `MAGPIE_SLIDE_OCR=off` turns it off) does Claude
+read the slides as
+before, in batches of 30 (`--tools Read --add-dir <frames>`, at most 80 batches per
+video) beside the transcript lines of the same time, with the warning
+`slides_read_by_claude`; when that also fails for every batch, the final call Reads at
+most 48 pictures itself, backup pictures dropped first. A transcript up to 60,000 characters goes in one pass;
 longer ones are summarised piece by piece first. The note gains `## What the
 video shows`, front-matter `kind: video`, `duration`, `transcript`, every kept
 frame full size in `notes/<stem>-frames/` (listed under `## Every frame`) and the page `notes/<stem>.transcript.md`
 (never indexed as a note). That page ends with `## On screen`: one line per
-picture, `[mm:ss] f_0001.jpg — <title>: <the slide's words>`; it is written when
+picture, `[mm:ss] f_0001.jpg — <title>: <the slide's words>`; the record may start with
+one `Shown on most pictures (left out below): …` line; it is written when
 there is a transcript or a slide record. `captions` (SRT/VTT text or segments) is the
 fallback when there is no sound or `mw` fails.
 
@@ -193,22 +219,25 @@ map to it) and only that address reaches yt-dlp.
   repeat of the same id (any share form) is answered before anything is downloaded: stages
   `queued`, `done`, `status` `ok`, the existing `note_path`, and a warning starting
   `Already in your knowledge base (filed <date>)` (plus `That note was written from
-  captions only.` when it was). Nothing is re-filed.
+  captions only.` for a note an older build filed that way). Nothing is re-filed. A refused
+  run files nothing, so pasting the link again later is a fresh attempt.
 - **Front matter added (all additive, a reader treats a missing key as absent):**
   `youtube_id`, `channel`, `duration` (`M:SS` or `H:MM:SS`, else `unknown`),
   `duration_seconds` (omitted when unknown), `upload_date` (`YYYY-MM-DD`), `video_read`
-  (`true` for a full note, `false` for a captions-only one). `source` is the clean address.
+  (`true` for every note filed since 2026-12-20; `false` only on captions-only notes older
+  builds filed). `source` is the clean address.
   `## Source details` lists the channel, upload date, duration and the chapters.
 - **Captions** reach Claude after the transcript, labelled as context only; the transcript
   stays the primary source.
-- **Refused download:** when yt-dlp refuses but the info and captions came through, a note is
-  filed from captions and description alone, with `video_read: false` and, directly under
-  the front matter, a banner `> **The video itself could not be downloaded.** <reason>
-  This note was written from YouTube's captions and the video's description only — no frames
-  were looked at and the voice was not transcribed.` The same text (no Markdown) is
-  `warnings[0]`. No `transcribing` or `cutting_frames` stage runs. With neither captions nor
-  description the result is `failed` / `nothing_to_read`. A download that yields not even the
-  info is `failed` / `download_refused` (or `tool_missing`).
+- **Refused download (2026-12-20):** when the video itself does not arrive, nothing is filed,
+  whatever captions or description came through: a note written from the description alone
+  read as a real one. The result is `failed` / `download_rate_limited` for YouTube's 429,
+  `tool_missing` when yt-dlp is absent, else `download_refused`, at stage `downloading`, and no
+  Claude, `transcribing` or `cutting_frames` step runs. `warnings[0]` is the refusal's plain
+  sentence followed by `Nothing was filed; paste the link again later for a full note.` (for
+  `rate_limited`, `bot_check`, `po_token`, `network`, `busy`, `unknown`) or `Nothing was
+  filed.` (the rest). The `captions_refused` warning, which says the voice was transcribed, is
+  dropped from a refused run.
 - **Hygiene:** downloads live in a `magpie-yt-*` folder in `$TMPDIR`, removed in a
   `finally` (a killed process can leave one; macOS clears `$TMPDIR`). Only the reason enum and
   its plain sentence leave `magpie.youtube`; yt-dlp's own text never reaches a note, a
@@ -581,7 +610,7 @@ stdout and warnings on stderr. `--json` prints one object with every key always 
 "status": "ok"|"failed", "mode": "ask"|"digest", "answer_markdown", "paragraphs": [{"text", "sources"}],
 "sources": [{"n", "title", "path", "label"}], "not_covered", "uncited", "saved_path", "warnings",
 "error"}`; `path` is absolute and `label` null for a whole note. Exit 0 ok, 1 failed, 2 usage.
-Error reasons: `nothing_retrieved` (no Claude call), `claude_failed`, `invalid_output`, `nothing_cited`
+Error reasons: `nothing_retrieved` (no Claude call), `claude_failed`, `claude_limit` (Claude's usage or rate limit is reached), `invalid_output`, `nothing_cited`
 (the valid answer had no cited paragraph; `not_covered` and `uncited` are still carried). Warnings:
 `passages_unavailable` (index unusable, note-level sources only), `claude_retried`, `citation_dropped`,
 `question_cut` (over 2,000 characters), `digest_cut`, `answer_not_saved`.
@@ -632,8 +661,8 @@ deleted too. A link written while the app is closed waits in the folder until it
 Only the Mac's own `claude` CLI, never an API key or an SDK, with the prompt on
 stdin. Two exact argument lists, both starting with the same isolation flags:
 
-- No tools, for untrusted text with no pictures (article, ask and digest, the
-  captions fallback, transcript summaries):
+- No tools, for untrusted text with no pictures (article, ask and digest,
+  transcript summaries):
   `claude -p --output-format json --setting-sources "" --restricted --strict-mcp-config --permission-prompts none --tools ""`
 - Read only, for video and baseline, with the frames folder:
   `claude -p --output-format json --setting-sources "" --restricted --strict-mcp-config --permission-prompts none --tools Read --add-dir <frames>`

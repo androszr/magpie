@@ -3,8 +3,9 @@
 Clean the address, answer a video already filed straight away, otherwise fetch
 the video signed in as the person (magpie.youtube) and hand it, with its title,
 channel, chapters, description and captions, to the local-video pipeline
-(magpie.video). When YouTube refuses the download, file a note written from the
-captions and description only, and say so at its top. Nothing downloaded is kept
+(magpie.video). When YouTube refuses the video, nothing is filed: the run fails with
+the refusal's plain sentence, so the link can be pasted again later for a full note
+(2026-12-20; a note written from the description alone read as a real one). Nothing downloaded is kept
 and nothing about the sign-in is ever copied into a note, a message or the log:
 only the reason enum and its plain sentence leave magpie.youtube.
 """
@@ -24,20 +25,16 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from magpie import fetch, kb, prompts, toolpath, tools, understand, video, youtube
+from magpie import fetch, kb, toolpath, tools, video, youtube
 from magpie import transcribe as tr
 from magpie import settings as settings_mod
-from magpie import topics as topics_mod
 from magpie import ytdlp_update
 from magpie.analytics import track
-from magpie.claude import ClaudeError, SubprocessClaude, extract_json
 from magpie.progress import Result
 
 KIND = "video"
 YOUTUBE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
                  "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com")
-CAPTIONS_MAX = 60_000
-DESCRIPTION_MAX = 5_000
 
 OEMBED_URL = "https://www.youtube.com/oembed?format=json&url="
 TITLE_MAX = 300
@@ -180,10 +177,6 @@ def caption_segments(vtt: Any) -> List[tr.Segment]:
     return segs
 
 
-def _cap(text: str, limit: int) -> Tuple[str, bool]:
-    return (text[:limit], True) if len(text) > limit else (text, False)
-
-
 def _duration_bucket(seconds: Any) -> str:
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
         return UNKNOWN
@@ -289,6 +282,7 @@ def _warnings_from(dl, browser: str) -> List[str]:
 def _stage_of(reason: Optional[str]) -> str:
     return {"transcribe_failed": "transcribing", "transcribe_model_not_local": "transcribing",
             "frames_failed": "cutting_frames", "claude_failed": "understanding",
+            "claude_limit": "understanding",
             "invalid_claude_output": "understanding", "kb_write_failed": "filing"}.get(reason or "", "downloading")
 
 
@@ -364,28 +358,23 @@ def ingest_youtube(url: str, kb_dir, emitter, settings, *, role: str = "note",
                 info = dl.info if isinstance(dl.info, dict) else {}
                 if state["title_source"] == "none" and _announce_title(emitter, clean_title(info.get("title"))):
                     state["title_source"] = "download"
-                if dl.status == "failed":
-                    warnings.append(refusal_sentence(dl.reason, browser))
-                    return fail("tool_missing" if dl.reason == "tool_missing" else "download_refused")
+                if dl.status != "video" or not dl.video_path:
+                    return _refused(dl, browser, warnings, fail)
                 raw_captions = _read_text(dl.captions_path)
                 captions = captions_to_text(raw_captions)
                 description = str(info.get("description") or "").strip()
-                if dl.status == "video" and dl.video_path:
-                    meta = {"title": info.get("title"), "channel": _channel(info) if _channel(info) != UNKNOWN else None,
-                            "published": _upload_date(info), "source": canon}
-                    res = video.ingest_video(
-                        str(dl.video_path), kb_dir=kb_dir, settings=settings, metadata=meta,
-                        captions=caption_segments(raw_captions) or captions or None, description=description or None, role=role,
-                        progress=emitter, runner=runner, claude=claude, locate=locate, today=today,
-                        extra_front_matter=_front(vid, info, True), extra_details=_details(info))
-                    res.warnings = warnings + [w for w in res.warnings if w not in warnings]
-                    warnings[:] = res.warnings
-                    if res.status != "ok":
-                        return fail(res.error or "internal", _stage_of(res.error))
-                    return finish(res.note_path, res.title, "full", None, info, bool(captions))
-                return _fallback_note(vid, canon, kb_dir, emitter, claude, locate, info, captions,
-                                      description, dl.reason or "unknown", browser, today, warnings,
-                                      state, fail, finish)
+                meta = {"title": info.get("title"), "channel": _channel(info) if _channel(info) != UNKNOWN else None,
+                        "published": _upload_date(info), "source": canon}
+                res = video.ingest_video(
+                    str(dl.video_path), kb_dir=kb_dir, settings=settings, metadata=meta,
+                    captions=caption_segments(raw_captions) or captions or None, description=description or None, role=role,
+                    progress=emitter, runner=runner, claude=claude, locate=locate, today=today,
+                    extra_front_matter=_front(vid, info, True), extra_details=_details(info))
+                res.warnings = warnings + [w for w in res.warnings if w not in warnings]
+                warnings[:] = res.warnings
+                if res.status != "ok":
+                    return fail(res.error or "internal", _stage_of(res.error))
+                return finish(res.note_path, res.title, "full", None, info, bool(captions))
             finally:
                 shutil.rmtree(work, ignore_errors=True)
     except Exception:
@@ -394,91 +383,22 @@ def ingest_youtube(url: str, kb_dir, emitter, settings, *, role: str = "note",
         raise
 
 
-# AI Corporate's own "why it matters" focus in the captions-only prompt.
-WHY_FOCUS_AI = (": the retail AI stack,\n  the move from a frontier model to open-source models, costs, "
-                "automation, skills")
+# Refusals that pass with time: the person is told to paste the link again later.
+_TRY_LATER = ("rate_limited", "bot_check", "po_token", "network", "busy", "unknown")
 
 
-def _fallback_prompt(meta: Dict[str, Any], body: str, error: str = "") -> str:
-    topics = "\n".join("  - %s" % t for t in topics_mod.active().slugs)
-    head = understand.mission_text().rstrip() + "\n\n" + prompts.load("youtube-fallback.md") \
-        .replace("@@WHY_FOCUS@@", understand.why_focus(WHY_FOCUS_AI)) \
-        .replace("@@TOPICS@@", topics).replace("@@START@@", understand.START) \
-        .replace("@@END@@", understand.END)
-    details = understand.details_block(meta, understand.VIDEO_FIELDS)
-    out = (head.rstrip() + "\n\nKind: video (captions and description only)"
-           + ("\n\n" + details if details else "") + "\n\n" + understand.START + "\n"
-           + understand._defang(body) + "\n" + understand.END + "\n")
-    if error:
-        out += "\nYour previous answer was not valid: %s. Reply with the JSON object only.\n" % error
-    return out
-
-
-def _fallback_note(vid, canon, kb_dir, emitter, claude, locate, info, captions, description,
-                   reason, browser, today, warnings, state, fail, finish) -> Result:
-    sentence = refusal_sentence(reason, browser)
-    plain = ("The video itself could not be downloaded. %s This note was written from YouTube's "
-             "captions and the video's description only \u2014 no frames were looked at and the "
-             "voice was not transcribed." % sentence)
-    warnings.insert(0, plain)
-    if not captions and not description:
-        return fail("nothing_to_read")
-    caps, caps_cut = _cap(captions, CAPTIONS_MAX)
-    desc, desc_cut = _cap(description, DESCRIPTION_MAX)
-    parts = []
-    if desc:
-        parts.append("Video description (from the uploader):\n" + desc
-                     + ("\n(description cut here: it was longer)" if desc_cut else ""))
-    if caps:
-        parts.append("YouTube captions (may be auto-generated):\n" + caps
-                     + ("\n(captions cut here: they were longer)" if caps_cut else ""))
-    meta = {"title": info.get("title"), "channel": _channel(info) if _channel(info) != UNKNOWN else None,
-            "published": _upload_date(info),
-            "duration": format_duration(info.get("duration")) if info.get("duration") else None}
-    if claude is None:
-        claude = SubprocessClaude(executable=locate("claude") or "claude")
-    state["stage"] = "understanding"
-    emitter.progress("understanding", "reading the captions and description")
-    error = ""
-    u = None
-    for attempt in (0, 1):
-        with tempfile.TemporaryDirectory(prefix="magpie-claude-") as cwd:
-            try:
-                res = claude.run(_fallback_prompt(meta, "\n\n".join(parts), error),
-                                 timeout=understand.CLAUDE_TIMEOUT, cwd=cwd, no_tools=True)
-            except ClaudeError:
-                return fail("claude_failed")
-        try:
-            u = understand._validate(extract_json(res.text), meta)
-            break
-        except (ClaudeError, ValueError) as e:
-            error = "unreadable JSON" if isinstance(e, ClaudeError) else str(e)
-            if attempt == 0:
-                warnings.append("claude_retried")
-    if u is None:
-        return fail("invalid_claude_output")
-    warnings.extend(w for w in u.warnings if w not in warnings)
-
-    state["stage"] = "filing"
-    emitter.progress("filing", "writing the note")
-    details = ["Source: %s" % canon, "Channel: %s" % _channel(info)]
-    if _upload_date(info):
-        details.append("Upload date: %s" % _upload_date(info))
-    details.append("Duration: %s" % format_duration(info.get("duration")))
-    details += _details(info)
-    details.append("Written from: YouTube's captions and the video's description only")
-    banner = "> **The video itself could not be downloaded.** %s This note was written from " \
-             "YouTube's captions and the video's description only \u2014 no frames were looked at " \
-             "and the voice was not transcribed." % sentence
-    try:
-        note = kb.Note(title=u.title, source=canon, kind=KIND, ingested=today, topics=u.topics,
-                       summary=u.summary, why_it_matters=u.why_it_matters, key_points=u.key_points,
-                       sections=u.sections, takeaways=u.takeaways, caveats=u.caveats,
-                       source_details=details, extra_front_matter=_front(vid, info, False),
-                       banner=banner, summary_line=u.summary_line, vendors=u.vendors,
-                       models=u.models, tools=u.tools, tags=u.tags)
-        path = kb.write_note(kb_dir, note)
-    except (OSError, ValueError):
-        return fail("kb_write_failed")
-    emitter.progress("done", str(path))
-    return finish(path, u.title, "captions_fallback", reason, info, bool(captions))
+def _refused(dl, browser: str, warnings: List[str], fail) -> Result:
+    """The video did not come: file nothing and say why. A captions-only retry may have
+    brought the details or captions back, but a note from them alone is not the video."""
+    # "transcribed on this Mac" only holds when the video then arrived.
+    drop = _WARNING_TEXT["captions_refused"]
+    warnings[:] = [w for w in warnings if w != drop]
+    reason = dl.reason or "unknown"
+    tail = ("Nothing was filed; paste the link again later for a full note."
+            if reason in _TRY_LATER else "Nothing was filed.")
+    warnings.insert(0, refusal_sentence(reason, browser) + " " + tail)
+    if reason == "tool_missing":
+        return fail("tool_missing")
+    if reason == "rate_limited":
+        return fail("download_rate_limited")
+    return fail("download_refused")
