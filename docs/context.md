@@ -293,11 +293,13 @@ Decisions, all 2026-12-19:
   child reading untrusted text (plan `claude-child-setting-isolation`). Not `--bare`: it skips the
   keychain sign-in. Residual: plugins are still listed, but no hook runs. Ask in Terminal is
   unchanged on purpose.
-- The five iOS build, test and guard gates and the two iOS workflows were
-  removed; the iOS guard scripts under `scripts/` stay on disk. The three guards
-  (`check-entitlements`, `check-privacy-strings`, `check-keychain-group`) print one
-  "skipped" line and exit 0 when run bare in a tree with no ios/ folder; the verifier,
-  `/app-audit` and the still-tracked `ios.yml` still run them (same plan).
+- The iOS build, test and guard gates, the iOS guard scripts and their tests
+  (`scripts/check-*.py`, `scripts/tests/`), the `ios.yml` and `testflight.yml`
+  workflows, the iOS preflight profile and the `/app-audit` and `/release-ios`
+  skills are retired (plan `plans/2026-12-19-retire-ios-guard-scripts.md`). Dark
+  Army renders magpie from its own profile `magpie-mac`, kept in
+  `docs/dark-army-profile/` and installed as `~/.dark-army/profiles/magpie-mac/`;
+  under the old `ios` profile every sync put those files back.
 - The iOS preflight profile was replaced on 2026-12-19 by
   `.claude/skills/buildidea/PREFLIGHT-mac-python.md` (checks M1-M13; BLOCK only
   where `tests/test_hermetic.py` would fail), plan

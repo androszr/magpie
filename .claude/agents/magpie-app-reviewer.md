@@ -11,8 +11,8 @@ tools: Read, Glob, Grep, Bash
 > **TL;DR:** Adversarial reviewer for everything the simulator test suite
 > cannot see. Fires automatically in `/buildidea` Phase 6.8 when the diff matches
 > its row in the Reviewers table of `docs/context.md` — configuration,
-> entitlements, plists, keychain, push, background — and on demand via
-> `/app-audit`.
+> entitlements, plists, keychain, push, background — and on demand through
+> `/review --deep`.
 >
 > **Codename:** Watch — the question is only whether it survives
 > contact with the device. `/buildidea` pastes your banner before every spawn; the
