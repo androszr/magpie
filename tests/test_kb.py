@@ -1,10 +1,12 @@
 import json
+import re
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
 
 from magpie import kb
+from tests.test_mdsafe import P, assert_inert
 
 
 def make_note(**kw):
@@ -48,6 +50,16 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(fm["kind"], "article")
         self.assertEqual(fm["ingested"], "2026-12-19")
         self.assertIn('topics: ["automation", "costs-and-invoices"]', text)
+
+    def test_source_with_token_renders_without_it(self):
+        text = kb.render_note(make_note(source="https://e.example/a?access_token=x&p=1"))
+        self.assertEqual(read_front_matter(text)["source"], "https://e.example/a?p=1")
+        self.assertNotIn("access_token", text)
+
+    def test_file_and_youtube_sources_render_unchanged(self):
+        for src in ("file:///Users/x/film.mov", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"):
+            with self.subTest(src=src):
+                self.assertEqual(read_front_matter(kb.render_note(make_note(source=src)))["source"], src)
 
     def test_sections_in_order_and_links(self):
         text = kb.render_note(make_note())
@@ -145,6 +157,71 @@ class RichNoteTests(unittest.TestCase):
         text = kb.render_note(note)
         for h in ("## In detail", "## What we could try", "## Caveats"):
             self.assertNotIn(h, text)
+
+class PlantedMarkupTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.kb = self.tmp.name
+        self.log = Path(self.tmp.name, "ev.jsonl")
+        from unittest import mock
+        p = mock.patch.dict(os.environ, {"MAGPIE_ANALYTICS_LOG": str(self.log)})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def planted_video(self, **kw):
+        thumb = Path(self.kb, "t.jpg")
+        thumb.write_bytes(b"x")
+        v = kb.VideoBlock(duration="01:00", observations=[("00:05", "f_1.jpg", P)],
+                          thumbs={"f_1.jpg": str(thumb)}, transcript="[00:01] " + P,
+                          frames=[("00:05", "f_1.jpg")], slides="[00:05] f_1.jpg \u2014 " + P)
+        return make_note(kind="video", title=P, summary=P, why_it_matters=P, key_points=[P],
+                         source_details=[P], video=v, sections=[(P, P)], takeaways=[P],
+                         caveats=[P], **kw)
+
+    def test_note_and_transcript_are_inert_and_own_links_live(self):
+        path = kb.write_note(self.kb, self.planted_video())
+        text = path.read_text(encoding="utf-8")
+        side = path.with_name(path.stem + ".transcript.md").read_text(encoding="utf-8")
+        assert_inert(self, text)
+        assert_inert(self, side)
+        self.assertEqual(len(re.findall(r"(?m)^  !\[\d\d:\d\d\]\(.+-frames/.+\)$", text)), 1)
+        self.assertIn("[full transcript](%s.transcript.md)" % path.stem, text)
+        self.assertIn("[Back to the note](%s.md)" % path.stem, side)
+        self.assertIn("[00:01] see !\\[x\\]", side)
+        fm = read_front_matter(text)
+        self.assertIn("title: " + json.dumps(P), text)
+        self.assertEqual(fm["title"], P)
+
+    def test_marker_line_in_summary_does_not_break_topics(self):
+        from magpie import kb_index
+        note = make_note(summary="a\n<!-- magpie:topics:start -->\nb")
+        path = kb.write_note(self.kb, note)
+        self.assertEqual(len(re.findall(r"(?m)^<!-- magpie:topics:start", path.read_text(encoding="utf-8"))), 1)
+        r = kb_index.rebuild(self.kb)
+        self.assertNotIn("markers_broken", " ".join(str(w) for w in r.warnings))
+
+    def events(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(l) for l in self.log.read_text().splitlines() if l.strip()]
+
+    def test_event_for_planted_note_has_no_words(self):
+        kb.write_note(self.kb, make_note(summary=P))
+        got = [e for e in self.events() if e.get("event") == "note_markup_escaped"]
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["kind"], "article")
+        self.assertEqual(got[0]["escaped_bucket"], "2-9")
+        self.assertFalse(got[0]["in_transcript"])
+        self.assertNotIn("evil", json.dumps(got[0]))
+        kb.write_note(self.kb, make_note(title="T2", summary=P * 3))
+        self.assertEqual(self.events()[-1]["escaped_bucket"], "10+")
+
+    def test_no_event_for_clean_note(self):
+        kb.write_note(self.kb, make_note())
+        self.assertEqual([e for e in self.events() if e.get("event") == "note_markup_escaped"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

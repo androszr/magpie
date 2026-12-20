@@ -40,6 +40,7 @@ final class LibraryStoreTests: XCTestCase {
     private var opener = LibraryFakeOpener()
     private var events = LibraryEvents()
     private var web: [URL] = []
+    private var existing: Set<String> = []
     private var files: [String: String] = [
         "/kb/notes/agents.md": String(decoding: Fixture.data("note-article.md"), as: UTF8.self),
         "/kb/notes/second.md": String(decoding: Fixture.data("note-video.md"), as: UTF8.self),
@@ -47,7 +48,7 @@ final class LibraryStoreTests: XCTestCase {
     ]
 
     override func setUp() {
-        runner = LibraryFakeRunner(); opener = LibraryFakeOpener(); events = LibraryEvents(); web = []
+        runner = LibraryFakeRunner(); opener = LibraryFakeOpener(); events = LibraryEvents(); web = []; existing = []
     }
 
     private func makeStore(kbExists: Bool = true) -> LibraryStore {
@@ -56,6 +57,7 @@ final class LibraryStoreTests: XCTestCase {
             runner: runner, opener: opener, kbDir: "/kb",
             readFile: { [files] in files[$0] },
             directoryExists: { _ in kbExists },
+            fileExists: { [existing] in existing.contains($0) },
             sleeper: { _ in }, debounceNanos: 0,
             openWeb: { [unowned self] in self.web.append($0) },
             track: { events.add($0, $1) },
@@ -540,5 +542,100 @@ final class LibraryStoreTests: XCTestCase {
         await store.waitForAsk()
         XCTAssertEqual(runner.calls(starting: "ask").last, ["ask", "--base=cooking", "--json", "--", "what is new"])
         XCTAssertFalse(store.configure(base: cooking), "the same base again changes nothing")
+    }
+
+    // MARK: reading aids
+
+    private func videoNote(transcript: String?) -> String {
+        let key = transcript.map { "transcript: \"\($0)\"\n" } ?? ""
+        return "---\nkind: video\n\(key)---\n# Video\n\nAgents memory in a plan.\n"
+    }
+
+    func testHighlightTermsFollowTheListingThatLanded() async {
+        routeDefault()
+        let store = makeStore()
+        store.query = "agents memory"
+        await store.waitForListing()
+        XCTAssertEqual(store.highlightTerms, ["agents", "memory"])
+        store.query = ""
+        await store.waitForListing()
+        XCTAssertEqual(store.highlightTerms, [])
+    }
+
+    func testTranscriptPathWhenTheFileIsThere() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: "second.transcript.md")
+        existing = ["/kb/notes/second.transcript.md"]
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[1]); await store.waitForSelection()
+        XCTAssertEqual(store.transcriptPath, "/kb/notes/second.transcript.md")
+    }
+
+    func testNoTranscriptPathWhenTheFileIsMissingOrTheKeyIsAbsent() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: "second.transcript.md")
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[1]); await store.waitForSelection()
+        XCTAssertNil(store.transcriptPath)
+        files["/kb/notes/second.md"] = videoNote(transcript: nil)
+        let again = makeStore()
+        again.windowOpened(); await again.waitForListing()
+        again.select(again.rows[1]); await again.waitForSelection()
+        XCTAssertNil(again.transcriptPath)
+    }
+
+    func testOpenTranscriptOpensItAndBackReturns() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: "second.transcript.md")
+        files["/kb/notes/second.transcript.md"] = "# Transcript: Video\n\nWords."
+        existing = ["/kb/notes/second.transcript.md"]
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[1]); await store.waitForSelection()
+        store.openTranscript(); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.transcript.md")
+        XCTAssertTrue(store.canGoBack)
+        XCTAssertNil(store.transcriptPath)
+        XCTAssertEqual(events.all.last?.1["via"], .string("transcript"))
+        store.goBack(); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+    }
+
+    func testRequestSearchFocusFromAskSwitchesToBrowse() {
+        let store = makeStore()
+        store.tab = .ask
+        store.requestSearchFocus()
+        XCTAssertEqual(store.tab, .browse)
+        XCTAssertTrue(store.searchFocusRequested)
+        XCTAssertEqual(events.all.last?.0, "library_search_focused")
+        XCTAssertEqual(events.all.last?.1["from_tab"], .string("ask"))
+        store.searchFocusHandled()
+        XCTAssertFalse(store.searchFocusRequested)
+    }
+
+    func testFrameEnlargedCarriesSectionAndBucket() {
+        let store = makeStore()
+        store.frameEnlarged(inEveryFrame: true, galleryCount: 12)
+        XCTAssertEqual(events.all.last?.0, "library_frame_enlarged")
+        XCTAssertEqual(events.all.last?.1["section"], .string("every_frame"))
+        XCTAssertEqual(events.all.last?.1["frames_bucket"], .string("10-49"))
+    }
+
+    func testNoteOpenedSaysWhetherAListedWordIsInIt() async {
+        routeDefault()
+        files["/kb/notes/second.md"] = videoNote(transcript: nil)
+        let store = makeStore()
+        store.query = "memory"
+        await store.waitForListing()
+        store.select(store.rows[0]); await store.waitForSelection()
+        XCTAssertEqual(events.all.last(where: { $0.0 == "library_note_opened" })?.1["highlighted"], .bool(false))
+        files["/kb/notes/agents.md"] = videoNote(transcript: nil)   // readFile captured the map at makeStore, so a new store
+        let again = makeStore()
+        again.query = "memory"
+        await again.waitForListing()
+        again.select(again.rows[0]); await again.waitForSelection()
+        XCTAssertEqual(events.all.last(where: { $0.0 == "library_note_opened" })?.1["highlighted"], .bool(true))
     }
 }

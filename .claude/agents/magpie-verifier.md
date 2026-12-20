@@ -59,17 +59,15 @@ read; nothing another role executed is yours to cite.
    says — through the same table, so a command already executed for a
    criterion is cited, not repeated.
 
-**Drive a phone check yourself.** Use the simulator: `xcrun simctl bootstatus
-<device> -b` (boots it and waits until it is fully up), `install`, `launch`,
-then `xcrun simctl io booted screenshot manual-check/<date>-<slug>/<name>.png`,
-and the project's UI-test scheme through `xcodebuild test`. List the screenshots
-in `evidence.md`. Haptics, push delivery, the Lock Screen and anything that
-needs a real device stay `device:`. **Leave the simulator booted** and boot it
-before any `xcodebuild test`: `xcodebuild` shuts down a simulator it booted
-itself, and a cold boot cut short crashes the simulator's SpringBoard onto the
-person's screen. Never `simctl shutdown`, `erase` or `delete`, and never install
-a tool: with no simulator or UI-test scheme, the reason is `no-driver:` naming
-what you tried.
+**Drive a web check yourself.** Where `package.json` already depends on
+`@playwright/test`, start the app on a spare port in the background (`PORT=3999
+pnpm dev`), then `pnpm exec playwright test` or `pnpm exec playwright
+screenshot http://localhost:3999/<page> manual-check/<date>-<slug>/<name>.png`.
+Keep the screenshots and the trace in that folder, list them in `evidence.md`,
+and stop the dev server you started: a leftover one holds the port for the
+person's own run. Never install anything and never `pnpm dlx`. With no
+Playwright, the reason is `no-driver:` naming what you tried, and a Prep
+follow-up "add Playwright" is filed.
 
 ## Delegating big reads and boilerplate
 
@@ -100,11 +98,16 @@ Run all of these every time; report each as a criterion.
 | Privacy strings declared | `python3 scripts/check-privacy-strings.py` | exit 0 |
 | Keychain group not inlined | `python3 scripts/check-keychain-group.py` | exit 0, and either no output or the single line `keychain-group: skipped (no ios/ app in this tree)` (no file references it, or every file exactly once) |
 | Background tasks registered | for each `BGTaskScheduler.register(forTaskWithIdentifier: "<id>"` in `ios/`, `grep -c '<id>' ios/Config/Info.plist` | ≥1 per identifier |
+| No raw hex outside the tokens file | `grep -rnE '#[0-9a-fA-F]{3,8}\b' src/ --include='*.tsx' --include='*.ts' --include='*.css' \| grep -v 'tokens.css' \| grep -v 'themeColor'` | no output |
+| No float money math | `grep -rnE '(parseFloat\|Number\()' src/ --include='*.ts' --include='*.tsx' \| grep -vE ':\s*(\*\|//)' \| grep -iE 'price\|quantity\|qty\|fee\|rate\|amount\|cost'` | no output |
+| No client-side vendor calls | `grep -rlE 'use client' src/ \| xargs -r grep -lniE '<vendor hosts from docs/context.md>'` | no output |
+| Secrets stay server-side | `grep -rl 'process\.env' src/ \| xargs -r grep -L 'server-only'` | no output |
+| Both shells addressed (UI plans only) | read the diff | mobile and desktop paths both present |
 
-Notes on those checks: the `Double(` grep exempts exactly one file by name —
-the chart-geometry file, because Swift Charts plots Doubles — and that
-allowlist stays one file wide. The plist checks are parsed, not diffed, so a
-comment or a reordering is not a failure and a real key change is.
+Notes on those greps: the hex check exempts `themeColor` (browser chrome is
+painted before CSS loads, so it cannot be a `var()`) — that is the only
+sanctioned literal. The float check skips comment lines so the money module's
+own prose does not flag itself forever.
 
 
 Two notes on the standing checks, learned the hard way:

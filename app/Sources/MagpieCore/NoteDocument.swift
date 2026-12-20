@@ -100,6 +100,14 @@ public enum NoteDocument {
 
     public static func parseInlines(_ text: String) -> [Inline] {
         let s = Array(text.unicodeScalars)
+        // `\` before ASCII punctuation is an escape (magpie/mdsafe.py writes them into outside
+        // text): the character after it is drawn as itself, opens or closes nothing, and the
+        // backslash is not drawn. Code spans keep their text as written.
+        var escaped = [Bool](repeating: false, count: s.count)
+        var k = 0
+        while k + 1 < s.count {
+            if s[k] == "\\" && isASCIIPunctuation(s[k + 1]) { escaped[k + 1] = true; k += 2 } else { k += 1 }
+        }
         var out: [Inline] = []
         var plain = String.UnicodeScalarView()
         func flushPlain() {
@@ -111,7 +119,7 @@ public enum NoteDocument {
             guard from <= s.count - needle.count else { return nil }
             var i = from
             while i <= s.count - needle.count {
-                if s[i] == needle[0] && (needle.count == 1 || s[i + 1] == needle[1]) { return i }
+                if s[i] == needle[0] && !escaped[i] && (needle.count == 1 || (s[i + 1] == needle[1] && !escaped[i + 1])) { return i }
                 i += 1
             }
             return nil
@@ -119,16 +127,29 @@ public enum NoteDocument {
         func slice(_ a: Int, _ b: Int) -> String {
             var v = String.UnicodeScalarView(); v.append(contentsOf: s[a..<b]); return String(v)
         }
+        func plainSlice(_ a: Int, _ b: Int) -> String {
+            var v = String.UnicodeScalarView()
+            var j = a
+            while j < b {
+                if j + 1 < b && escaped[j + 1] { v.append(s[j + 1]); j += 2 } else { v.append(s[j]); j += 1 }
+            }
+            return String(v)
+        }
         var i = 0
         while i < s.count {
             let c = s[i]
+            if c == "\\", i + 1 < s.count, escaped[i + 1] {
+                plain.append(s[i + 1])
+                i += 2
+                continue
+            }
             if c == "*", i + 1 < s.count, s[i + 1] == "*", !noBoldCloser {
                 if let end = find(["*", "*"], from: i + 2) {
-                    if end > i + 2 { flushPlain(); out.append(.bold(slice(i + 2, end))); i = end + 2; continue }
+                    if end > i + 2 { flushPlain(); out.append(.bold(plainSlice(i + 2, end))); i = end + 2; continue }
                 } else { noBoldCloser = true }
             } else if c == "*", !(i + 1 < s.count && s[i + 1] == "*"), !noItalicCloser {
                 if let end = find(["*"], from: i + 1) {
-                    if end > i + 1 { flushPlain(); out.append(.italic(slice(i + 1, end))); i = end + 1; continue }
+                    if end > i + 1 { flushPlain(); out.append(.italic(plainSlice(i + 1, end))); i = end + 1; continue }
                 } else { noItalicCloser = true }
             } else if c == "`", !noCodeCloser {
                 if let end = find(["`"], from: i + 1) {
@@ -140,7 +161,7 @@ public enum NoteDocument {
                         flushPlain()
                         var target = slice(mid + 2, end)
                         if target.hasPrefix("<") && target.hasSuffix(">") && target.count >= 2 { target = String(target.dropFirst().dropLast()) }
-                        out.append(.link(label: slice(i + 1, mid), target: target))
+                        out.append(.link(label: plainSlice(i + 1, mid), target: target))
                         i = end + 1
                         continue
                     } else { noLinkEnd = true }
@@ -153,12 +174,44 @@ public enum NoteDocument {
         return merge(out)
     }
 
+    private static func isASCIIPunctuation(_ c: Unicode.Scalar) -> Bool {
+        switch c.value {
+        case 0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E: return true
+        default: return false
+        }
+    }
+
     private static func merge(_ inlines: [Inline]) -> [Inline] {
         var out: [Inline] = []
         for item in inlines {
             if case .text(let b) = item, case .text(let a)? = out.last { out[out.count - 1] = .text(a + b) } else { out.append(item) }
         }
         return out
+    }
+
+    /// The note without its `## Every frame` section, and that section's blocks after its
+    /// heading, so the reader can fold the frames away at the bottom of the note.
+    /// A note with no such section comes back whole, with no frames.
+    public static func splitFrames(_ blocks: [NoteBlock]) -> (body: [NoteBlock], frames: [NoteBlock]) {
+        let split = splitFrameIndices(blocks)
+        return (split.body.map { blocks[$0] }, split.frames.map { blocks[$0] })
+    }
+
+    /// `splitFrames` as positions in `blocks`, so a reader can still tell which block of the
+    /// whole note it is showing (a frame is enlarged by its position in the note).
+    public static func splitFrameIndices(_ blocks: [NoteBlock]) -> (body: [Int], frames: [Int]) {
+        func isLevel2(_ block: NoteBlock) -> Bool {
+            if case .heading(let level, _) = block { return level <= 2 }
+            return false
+        }
+        guard let start = blocks.firstIndex(where: {
+            if case .heading(2, let inlines) = $0 {
+                return plainText(inlines).trimmingCharacters(in: .whitespaces).lowercased() == "every frame"
+            }
+            return false
+        }) else { return (Array(blocks.indices), []) }
+        let end = blocks[(start + 1)...].firstIndex(where: isLevel2) ?? blocks.count
+        return (Array(0..<start) + Array(end..<blocks.count), Array((start + 1)..<end))
     }
 
     /// Plain text of inlines, for a heading or a title.

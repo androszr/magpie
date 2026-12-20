@@ -63,6 +63,9 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var related: [RelatedRow] = []
     @Published public private(set) var relatedMessage: String?
     @Published public private(set) var canGoBack = false
+    @Published public private(set) var highlightTerms: [String] = []
+    @Published public private(set) var transcriptPath: String?
+    @Published public private(set) var searchFocusRequested = false
 
     @Published public var question = ""
     @Published public var saveAnswer = false
@@ -77,6 +80,7 @@ public final class LibraryStore: ObservableObject {
     private let opener: NoteOpening
     private let readFile: (String) -> String?
     private let directoryExists: (String) -> Bool
+    private let fileExists: (String) -> Bool
     private let sleeper: (UInt64) async throws -> Void
     private let openWeb: (URL) -> Void
     private let track: (String, [String: AnalyticsValue]) -> Void
@@ -104,6 +108,7 @@ public final class LibraryStore: ObservableObject {
         kbDir: String = MagpieSettings.defaultKbDir,
         readFile: @escaping (String) -> String? = LibraryStore.defaultRead,
         directoryExists: @escaping (String) -> Bool = LibraryStore.defaultDirectoryExists,
+        fileExists: @escaping (String) -> Bool = LibraryStore.defaultFileExists,
         sleeper: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
         debounceNanos: UInt64 = 250_000_000,
         openWeb: @escaping (URL) -> Void = { _ in },
@@ -116,6 +121,7 @@ public final class LibraryStore: ObservableObject {
         self.kbDir = kbDir
         self.readFile = readFile
         self.directoryExists = directoryExists
+        self.fileExists = fileExists
         self.sleeper = sleeper
         self.debounceNanos = debounceNanos
         self.openWeb = openWeb
@@ -132,6 +138,11 @@ public final class LibraryStore: ObservableObject {
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: maxDocumentBytes + 1), data.count <= maxDocumentBytes else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    nonisolated public static func defaultFileExists(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath, isDirectory: &isDir) && !isDir.boolValue
     }
 
     nonisolated public static func defaultDirectoryExists(_ path: String) -> Bool {
@@ -261,6 +272,7 @@ public final class LibraryStore: ObservableObject {
     private func performListing(_ generation: Int) async {
         guard directoryExists(kbDir) else {
             rows = []; total = 0; listState = .noKnowledgeBase
+            highlightTerms = []
             return
         }
         listState = .loading
@@ -277,12 +289,14 @@ public final class LibraryStore: ObservableObject {
                     return failList(nil)
                 }
                 backend = reply.backend
+                highlightTerms = SearchHighlight.terms(query)
                 apply(rows: reply.results.map(NoteRow.init), total: reply.results.count)
             } else {
                 guard out.exitCode <= 1, let reply = LibraryJSON.decode(ListResponse.self, from: out.stdout) else {
                     return failList(nil)
                 }
                 backend = reply.backend
+                highlightTerms = []
                 apply(rows: reply.results.map(NoteRow.init), total: reply.total)
             }
         } catch is CancellationError {
@@ -361,6 +375,24 @@ public final class LibraryStore: ObservableObject {
         open(path: source.path, via: "citation", push: true)
     }
 
+    public func openTranscript() {
+        guard let t = transcriptPath else { return }
+        open(path: t, via: "transcript", push: true)
+    }
+
+    public func requestSearchFocus() {
+        let from = tab == .ask ? "ask" : "browse"
+        tab = .browse
+        searchFocusRequested = true
+        track("library_search_focused", ["from_tab": .string(from)])
+    }
+
+    public func searchFocusHandled() { searchFocusRequested = false }
+
+    public func frameEnlarged(inEveryFrame: Bool, galleryCount: Int) {
+        track("library_frame_enlarged", ["section": .string(inEveryFrame ? "every_frame" : "body"), "frames_bucket": .string(Self.bucket(galleryCount))])
+    }
+
     public func goBack() {
         guard let previous = history.popLast() else { return }
         canGoBack = !history.isEmpty
@@ -375,10 +407,11 @@ public final class LibraryStore: ObservableObject {
         canGoBack = !history.isEmpty
         selectedPath = path
         related = []; relatedMessage = nil
-        documentBlocks = []; documentMessage = nil; sourceLink = nil
+        documentBlocks = []; documentMessage = nil; sourceLink = nil; transcriptPath = nil
         documentTitle = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
 
         var kind = "other"
+        var highlighted = false
         if let text = readFile(path) {
             let blocks = NoteDocument.parse(text)
             let front = NoteDocument.frontMatter(text)
@@ -389,11 +422,13 @@ public final class LibraryStore: ObservableObject {
                 sourceLink = url
             }
             kind = Self.classify(path: path, front: front, hint: kindHint)
+            if let t = LinkRouter.transcriptPath(frontValue: front["transcript"], notePath: path, kbDir: kbDir), fileExists(t) { transcriptPath = t }
+            highlighted = SearchHighlight.containsMatch(blocks, terms: highlightTerms)
         } else {
             documentMessage = "This note could not be read."
         }
         currentKind = kind
-        track("library_note_opened", ["via": .string(via), "kind": .string(kind)])
+        track("library_note_opened", ["via": .string(via), "kind": .string(kind), "highlighted": .bool(highlighted)])
 
         loadRelated(path: path)
     }
