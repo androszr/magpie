@@ -82,6 +82,12 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   fragment parameters, tracking tags) before anything is persisted: the page is fetched through the
   original link, the note's `source` and `Link:` details carry the tidied one, `kb.render_note`
   scrubs again as a backstop and `kb_db.source_key` scrubs before comparing.
+  Audio on an article page (2026-12-20, direct request): `magpie.page_audio` finds the page's
+  own audio (`og:audio`, else the first `<audio>`), `fetch.fetch_media` downloads it under the
+  same guard (600 MB, 30 min), and the video path's `transcribe` writes it down with the local
+  model (ffmpeg's input guard is `media_input.audio_guard_args()`); the transcript joins the
+  text Claude reads and the source text file. Failure never fails the article
+  (`audio_not_transcribed`). Contract: `docs/pipeline-contract.md`, "Audio on an article page".
 - `magpie.youtube` (2026-12-19, plan
   `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
   one video through yt-dlp in Dark Army's scouting reader's order (2026-12-19): signed

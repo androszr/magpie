@@ -19,9 +19,19 @@ ALLOWED_DEMUXERS = ("mov", "matroska")
 WHITELIST_REFUSAL = "not on whitelist"
 
 
+# A page's own audio (a podcast episode on an article page): plain audio
+# containers only, never a playlist or file-list demuxer. mov covers .m4a.
+AUDIO_DEMUXERS = ("mp3", "mov", "matroska", "ogg", "wav", "aac", "flac")
+
+
 def input_guard_args() -> List[str]:
     """Input options; they must sit before `-i` (ffmpeg) or before the path (ffprobe)."""
     return ["-protocol_whitelist", "file", "-format_whitelist", ",".join(ALLOWED_DEMUXERS)]
+
+
+def audio_guard_args() -> List[str]:
+    """The same guard for a downloaded audio file: local file only, audio containers only."""
+    return ["-protocol_whitelist", "file", "-format_whitelist", ",".join(AUDIO_DEMUXERS)]
 
 
 def allowed_demuxer_failed(stderr) -> bool:
