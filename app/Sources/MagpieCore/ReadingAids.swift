@@ -89,16 +89,16 @@ public enum NoteImages {
     public static func isLocal(_ target: String) -> Bool { !target.contains(":") && !target.hasPrefix("/") }
 
     /// Body pictures first, then the folded `## Every frame` ones (the order the reader draws them).
+    /// The section is found by `NoteDocument.splitFrameIndices`, the same rule the reader folds by.
     public static func gallery(_ blocks: [NoteBlock]) -> [NoteImage] {
-        let frames = everyFrameRange(blocks)
-        var body: [NoteImage] = [], folded: [NoteImage] = []
-        for (i, block) in blocks.enumerated() {
-            guard case .image(let alt, let target) = block, isLocal(target) else { continue }
-            let inFrames = frames?.contains(i) ?? false
-            let item = NoteImage(alt: alt, target: target, block: i, inEveryFrame: inFrames)
-            if inFrames { folded.append(item) } else { body.append(item) }
+        let split = NoteDocument.splitFrameIndices(blocks)
+        func pictures(_ offsets: [Int], inEveryFrame: Bool) -> [NoteImage] {
+            offsets.compactMap { i in
+                guard case .image(let alt, let target) = blocks[i], isLocal(target) else { return nil }
+                return NoteImage(alt: alt, target: target, block: i, inEveryFrame: inEveryFrame)
+            }
         }
-        return body + folded
+        return pictures(split.body, inEveryFrame: false) + pictures(split.frames, inEveryFrame: true)
     }
 
     /// The gallery position of the picture drawn by block `block`.
@@ -109,24 +109,5 @@ public enum NoteImages {
     public static func step(_ index: Int, by delta: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         return min(max(index + delta, 0), count - 1)
-    }
-
-    /// The `## Every frame` section's blocks: after that level-2 heading up to the next heading
-    /// of level 2 or less (or the end). Nil when the note has no such section.
-    private static func everyFrameRange(_ blocks: [NoteBlock]) -> Range<Int>? {
-        let start = blocks.firstIndex { block in
-            if case .heading(2, let inlines) = block {
-                return NoteDocument.plainText(inlines).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "every frame"
-            }
-            return false
-        }
-        guard let s = start else { return nil }
-        var end = blocks.count
-        var i = s + 1
-        while i < blocks.count {
-            if case .heading(let level, _) = blocks[i], level <= 2 { end = i; break }
-            i += 1
-        }
-        return (s + 1)..<end
     }
 }
