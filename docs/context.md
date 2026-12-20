@@ -16,7 +16,7 @@ This file is project-owned.
 | Field | Value |
 |---|---|
 | `src_dir` | `magpie/` |
-| Framework | stdlib-only Python 3.9 pipeline (`magpie/`, run as `bin/magpie`) on macOS; a SwiftUI menu-bar app under `app/` arrives in step 09 |
+| Framework | stdlib-only Python 3.9 pipeline (`magpie/`, run as `bin/magpie`) on macOS, and the SwiftUI menu-bar app under `app/` |
 | Package manager | none: system Python 3.9, stdlib only; free local tools via Homebrew (`scripts/bootstrap.sh`, step 02) |
 | `pipeline_test_gate` | `python3 -m unittest discover -s tests -t .` |
 | `app_build_gate` | `swift build --package-path app` |
@@ -43,7 +43,7 @@ spawned on judgment when the diff touches its domain through other files.
 | Agent | Fires when a changed path matches |
 |---|---|
 | `magpie-app-reviewer` | `^app/|Package\.(swift|resolved)$|\.entitlements$|Info[A-Za-z-]*\.plist$|MenuBarExtra|LaunchAgent` |
-| `magpie-integration-reviewer` | `^bin/|^scripts/|^\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb)\.py$|^docs/(context|pipeline-contract)\.md$|^analytics/` |
+| `magpie-integration-reviewer` | `^bin/|^scripts/|^\.github/workflows/|^magpie/(cli|ingest|progress|settings|kb|bases)\.py$|^docs/(context|pipeline-contract)\.md$|^analytics/` |
 | `magpie-security-reviewer` | `^magpie/(claude|tools|analytics|settings|ask)\.py$|[Cc]ookie|[Bb]rowser|ytdlp|yt_dlp|youtube|fetch|download|Secret|Token|Keychain|\.entitlements$` |
 
 ## Architecture
@@ -78,6 +78,16 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   fallback), then `magpie.understand` (mission + `prompts/understand.md`, Claude
   with no tools and an empty cwd, JSON validated and repaired in code, one
   retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
+  Links are scrubbed by `magpie.links.scrub_url` (secret query parameters, userinfo, credential
+  fragment parameters, tracking tags) before anything is persisted: the page is fetched through the
+  original link, the note's `source` and `Link:` details carry the tidied one, `kb.render_note`
+  scrubs again as a backstop and `kb_db.source_key` scrubs before comparing.
+  Audio on an article page (2026-12-20, direct request): `magpie.page_audio` finds the page's
+  own audio (`og:audio`, else the first `<audio>`), `fetch.fetch_media` downloads it under the
+  same guard (600 MB, 30 min), and the video path's `transcribe` writes it down with the local
+  model (ffmpeg's input guard is `media_input.audio_guard_args()`); the transcript joins the
+  text Claude reads and the source text file. Failure never fails the article
+  (`audio_not_transcribed`). Contract: `docs/pipeline-contract.md`, "Audio on an article page".
 - `magpie.youtube` (2026-12-19, plan
   `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
   one video through yt-dlp in Dark Army's scouting reader's order (2026-12-19): signed
@@ -177,7 +187,25 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   issued, then code writes the links. `--save` files a page under `answers/`, which is never a source.
   Stopwords (English and Polish) are in `magpie.stopwords`.
 - `magpie.analytics`: local-only `track()` to a JSON Lines file.
-- `magpie/prompts/mission.md`: the charter's mission and the five topics.
+- `magpie/prompts/mission.md`: the charter's mission and the five topics (AI Corporate's).
+- Knowledge bases (plan `plans/2026-12-19-topic-knowledge-bases.md`, 2026-12-19): `magpie.bases`
+  is the one owner of the settings keys `knowledge_bases` and `current_kb` (outside `DEFAULTS`, so
+  an older build keeps them and `settings set` refuses them); writes go through
+  `settings.update_raw`, reads never write. "AI Corporate" (id `ai-corporate`) is virtual: its
+  folder is always `kb_dir`, its purpose `prompts/mission.md`, its topics `topics.TOPICS`; an entry
+  with its id only renames it. `magpie.topics.Profile` (id, name, mission, topics, about) is what a
+  knowledge base reads with; `topics.use()` sets the active one once per command (`cli._resolve`,
+  restored when `cli.main` returns), and every reader (`kb.Note`, `kb_index`, `kb_db`, `understand`,
+  `baseline`, `youtube_ingest`, `ask`, `terminal`, facets) asks `topics.active()`. An added base's
+  mission is built by `topics.build_mission`; AI Corporate's prompts are pinned byte for byte by
+  `tests/fixtures/prompts/ai-corporate-*.txt`, and the AI-stack-only phrases sit behind
+  `@@WHY_FOCUS@@` / `@@COUNT@@`. `--base NAME_OR_ID` on the ten knowledge-base commands, `--kb DIR`
+  still a raw folder; `magpie kb list|add|rename|edit|remove|use`; `remove` only unlists. The
+  search index and the terminal workspace are per knowledge base. In the app, `KnowledgeBaseList`
+  (from `kb list --json`) lives on `JobsStore.bases`; a queued `Job` carries `kbId` (passed as
+  `--base`); the popover header's menu, Settings' "Knowledge bases" section
+  (`KnowledgeBaseSheet`) and the Library toolbar picker all switch the one current base through
+  `magpie kb use`, and `LibraryStore.configure(base:)` names it on every command.
 - Mac menu-bar app (`app/`, plan `menubar-shell`, 2026-12-19): entry chain
   `MagpieApp` (SwiftUI `MenuBarExtra`, `.window` style) → `PopoverView` →
   `JobsStore` → `ProcessPipelineRunner` → `bin/magpie ingest <input> --json`.
@@ -237,8 +265,20 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   only the latest generation lands; a question runs only on Return, one at a time. No web view:
   `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
-  reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
-  local only, never a query, question, title or path.
+  reads note files itself (at most 2 MB). Models decode tolerantly. Seven `library_*` events,
+  local only, never a query, question, title, path or address. Reading aids (plan `library-reading-conveniences`): ⌘F focuses search, `SearchHighlight` marks the listing's words in rows and the reader, `NoteImages` + `FrameViewer` enlarge a frame with previous/next, `LinkRouter.transcriptPath` gates the Transcript button.
+  The window is always dark on Signal
+  (the panel's colours and type, `DarkWindowAppearance` for the title bar); a note opens under a header
+  card (`NoteHeader`, derived from its text: title, kind, channel, duration, topic chips, summary) with an
+  "Open source" button, and the source opens through `LibraryStore.openSource`.
+  Inbox (plan `dark-army:plans/2026-12-19-magpie-on-the-phone.md`, 2026-12-19): links from
+  outside the popover (Dark Army's phone) arrive through `magpie enqueue` (`magpie.inbox`), which
+  writes one `0600` JSON file per link into `<settings folder>/inbox` (`MAGPIE_INBOX`). The app's
+  `InboxWatcher` (started in `AppDelegate`, a 2 s `Timer`) reads it through `InboxIntake`
+  (MagpieCore, pure) and feeds each link to `JobsStore.enqueueExternal`, the popover's own path
+  minus the draft, then deletes the file. Decision: a folder owned by Magpie rather than a URL
+  scheme, so a link sent while the app is closed is kept, and the caller never writes Magpie's
+  files itself. Contract: `docs/pipeline-contract.md`, "Inbox (links from outside)".
 
 - Archive (plan `library-archive-duplicate-note`, 2026-12-19): `magpie.archive` moves one note and its family
   (`kb.note_family`: transcript, source page, any `<stem>.<x>` sidecar, the `-frames` folder) into
@@ -264,9 +304,17 @@ Decisions, all 2026-12-19:
   child reading untrusted text (plan `claude-child-setting-isolation`). Not `--bare`: it skips the
   keychain sign-in. Residual: plugins are still listed, but no hook runs. Ask in Terminal is
   unchanged on purpose.
-- The five iOS build, test and guard gates and the two iOS workflows were
-  removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
-  stay on disk, dormant, and nothing runs them (same plan).
+- The iOS build, test and guard gates, the iOS guard scripts and their tests
+  (`scripts/check-*.py`, `scripts/tests/`), the `ios.yml` and `testflight.yml`
+  workflows, the iOS preflight profile and the `/app-audit` and `/release-ios`
+  skills are retired (plan `plans/2026-12-19-retire-ios-guard-scripts.md`). Dark
+  Army renders magpie from its own profile `magpie-mac`, kept in
+  `docs/dark-army-profile/` and installed as `~/.dark-army/profiles/magpie-mac/`;
+  under the old `ios` profile every sync put those files back.
+- The iOS preflight profile was replaced on 2026-12-19 by
+  `.claude/skills/buildidea/PREFLIGHT-mac-python.md` (checks M1-M13; BLOCK only
+  where `tests/test_hermetic.py` would fail), plan
+  `plans/2026-12-19-mac-python-preflight-profile.md`.
 
 ## Conventions
 
@@ -278,20 +326,20 @@ coding.
 1. **Stdlib-only Python 3.9 pipeline.** Every module in `magpie/` starts with
    `from __future__ import annotations`, imports only the standard library and
    `magpie.*`, and parses with `ast.parse(..., feature_version=(3, 9))`.
-   *(tests/test_hermetic.py, verifier)*
+   *(tests/test_hermetic.py, preflight M2/M3, verifier)*
 2. **Tools are faked subprocess seams.** Only `magpie/tools.py` imports
    `subprocess`; claude, yt-dlp, ffmpeg, mw, the extractor and curl run through
    it; no test runs a real tool, the network, the real `~/Magpie` folder or the
-   real claude CLI. *(tests/test_hermetic.py, verifier grep)*
+   real claude CLI. *(tests/test_hermetic.py, preflight M4, verifier grep)*
 3. **Nothing leaves the Mac.** No module in `magpie/` except `magpie/fetch.py`
    (the single guarded page fetch) imports `urllib.request`, `http.client`,
    `socket`, `ssl` or `smtplib`; other network happens only inside the
    named local tools; nothing is uploaded or posted; MacWhisper cloud engines
    are never selected; Claude runs only as the Mac's CLI, never with an API key
-   or the SDK. *(test_hermetic, security reviewer)*
+   or the SDK. *(test_hermetic, preflight M5/M6/M8, security reviewer)*
 4. **Cookies are never stored.** yt-dlp reads the session with
    `--cookies-from-browser <browser>` only; never a cookie file, and never a
-   cookie in a file, note, log, analytics event or test fixture. *(security
+   cookie in a file, note, log, analytics event or test fixture. *(preflight M7, security
    reviewer, verifier grep)*
 5. **Local analytics only.** Every event goes through `magpie/analytics.py`
    `track()` to a local JSONL file; safe props only; `analytics/events.md`

@@ -83,9 +83,14 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var documentMessage: String?
     @Published public private(set) var documentTitle = ""
     @Published public private(set) var sourceLink: URL?
+    /// The header card's content, derived on every open; nil when the note could not be read.
+    @Published public private(set) var header: NoteHeader?
     @Published public private(set) var related: [RelatedRow] = []
     @Published public private(set) var relatedMessage: String?
     @Published public private(set) var canGoBack = false
+    @Published public private(set) var highlightTerms: [String] = []
+    @Published public private(set) var transcriptPath: String?
+    @Published public private(set) var searchFocusRequested = false
 
     @Published public private(set) var archiveState: ArchiveState = .idle
 
@@ -94,11 +99,15 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var askState: AskState = .idle
 
     public private(set) var kbDir: String
+    /// The knowledge base every command names with `--base`; nil until the window is configured
+    /// (then the pipeline's current knowledge base is used).
+    @Published public private(set) var baseId: String?
 
     private let runner: LibraryCommandRunning
     private let opener: NoteOpening
     private let readFile: (String) -> String?
     private let directoryExists: (String) -> Bool
+    private let fileExists: (String) -> Bool
     private let sleeper: (UInt64) async throws -> Void
     private let openWeb: (URL) -> Void
     private let track: (String, [String: AnalyticsValue]) -> Void
@@ -127,6 +136,7 @@ public final class LibraryStore: ObservableObject {
         kbDir: String = MagpieSettings.defaultKbDir,
         readFile: @escaping (String) -> String? = LibraryStore.defaultRead,
         directoryExists: @escaping (String) -> Bool = LibraryStore.defaultDirectoryExists,
+        fileExists: @escaping (String) -> Bool = LibraryStore.defaultFileExists,
         sleeper: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
         debounceNanos: UInt64 = 250_000_000,
         openWeb: @escaping (URL) -> Void = { _ in },
@@ -139,6 +149,7 @@ public final class LibraryStore: ObservableObject {
         self.kbDir = kbDir
         self.readFile = readFile
         self.directoryExists = directoryExists
+        self.fileExists = fileExists
         self.sleeper = sleeper
         self.debounceNanos = debounceNanos
         self.openWeb = openWeb
@@ -157,6 +168,11 @@ public final class LibraryStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
+    nonisolated public static func defaultFileExists(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath, isDirectory: &isDir) && !isDir.boolValue
+    }
+
     nonisolated public static func defaultDirectoryExists(_ path: String) -> Bool {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath, isDirectory: &isDir) && isDir.boolValue
@@ -164,9 +180,30 @@ public final class LibraryStore: ObservableObject {
 
     // MARK: window life
 
-    /// The window appeared (or the knowledge base setting changed).
-    public func configure(kbDir: String) {
-        self.kbDir = kbDir
+    /// The window appeared, or the knowledge base it shows changed: browse and ask in `base`.
+    /// Moving to another knowledge base forgets what belonged to the last one: the open note,
+    /// its history, the filters and the answer. True when it changed.
+    @discardableResult
+    public func configure(base: KnowledgeBase) -> Bool {
+        let changed = baseId != nil && baseId != base.id
+        kbDir = base.path
+        baseId = base.id
+        guard changed else { return false }
+        listingTask?.cancel(); selectionTask?.cancel(); facetsTask?.cancel()
+        listingGeneration += 1; selectionGeneration += 1
+        if isAsking { stopAsking() }
+        askState = .idle
+        history = []; canGoBack = false
+        selectedPath = nil
+        documentBlocks = []; documentMessage = nil; documentTitle = ""; sourceLink = nil
+        related = []; relatedMessage = nil
+        rows = []; total = 0; loadingMore = false
+        facets = FacetsResponse()
+        if !filters.isEmpty {
+            filters = LibraryFilters()
+            if let data = try? JSONEncoder().encode(filters) { defaults?.set(data, forKey: Self.filtersKey) }
+        }
+        return true
     }
 
     public func windowOpened() {
@@ -264,14 +301,15 @@ public final class LibraryStore: ObservableObject {
     private func performListing(_ generation: Int) async {
         guard directoryExists(kbDir) else {
             rows = []; total = 0; listState = .noKnowledgeBase
+            highlightTerms = []
             return
         }
         listState = .loading
         let words = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let searching = !words.isEmpty
         let arguments = searching
-            ? LibraryArguments.search(words: words, filters: filters)
-            : LibraryArguments.list(filters: filters)
+            ? LibraryArguments.search(words: words, filters: filters, base: baseId)
+            : LibraryArguments.list(filters: filters, base: baseId)
         do {
             let out = try await runner.run(arguments)
             guard generation == listingGeneration else { return }
@@ -280,12 +318,14 @@ public final class LibraryStore: ObservableObject {
                     return failList(nil)
                 }
                 backend = reply.backend
+                highlightTerms = SearchHighlight.terms(query)
                 apply(rows: reply.results.map(NoteRow.init), total: reply.results.count)
             } else {
                 guard out.exitCode <= 1, let reply = LibraryJSON.decode(ListResponse.self, from: out.stdout) else {
                     return failList(nil)
                 }
                 backend = reply.backend
+                highlightTerms = []
                 apply(rows: reply.results.map(NoteRow.init), total: reply.total)
             }
         } catch is CancellationError {
@@ -303,7 +343,7 @@ public final class LibraryStore: ObservableObject {
     public func loadMore() {
         guard canLoadMore, !loadingMore else { return }
         let generation = listingGeneration
-        let arguments = LibraryArguments.list(filters: filters, offset: rows.count)
+        let arguments = LibraryArguments.list(filters: filters, offset: rows.count, base: baseId)
         loadingMore = true
         listingTask = Task { [weak self] in
             guard let self else { return }
@@ -339,7 +379,7 @@ public final class LibraryStore: ObservableObject {
         facetsTask?.cancel()
         facetsTask = Task { [weak self] in
             guard let self else { return }
-            if let out = try? await self.runner.run(LibraryArguments.facets), out.exitCode <= 1,
+            if let out = try? await self.runner.run(LibraryArguments.facets(base: self.baseId)), out.exitCode <= 1,
                let reply = LibraryJSON.decode(FacetsResponse.self, from: out.stdout) {
                 self.facets = reply
                 self.backend = reply.backend
@@ -356,12 +396,52 @@ public final class LibraryStore: ObservableObject {
         open(path: row.path, via: query.trimmingCharacters(in: .whitespaces).isEmpty ? "browse" : "search", push: true, kindHint: row.kind)
     }
 
+    /// The up and down arrow keys in the list: one row on, stopping at either end.
+    public func selectAdjacent(_ offset: Int) {
+        guard !rows.isEmpty, offset != 0 else { return }
+        let target: Int
+        if let path = selectedPath, let index = rows.firstIndex(where: { $0.path == path }) {
+            target = index + offset
+        } else if offset > 0 {
+            target = 0
+        } else {
+            return
+        }
+        guard rows.indices.contains(target), rows[target].path != selectedPath else { return }
+        select(rows[target])
+    }
+
+    /// Opens the note's original in the browser and counts it (which button, never the address).
+    public func openSource(placement: String) {
+        guard let url = sourceLink else { return }
+        openWeb(url)
+        track("library_source_opened", ["placement": .string(placement == "toolbar" ? "toolbar" : "header"), "kind": .string(currentKind)])
+    }
+
     public func openRelated(_ row: RelatedRow) { open(path: row.path, via: "related", push: true) }
 
     public func openCitation(_ source: AnswerSource) {
         guard !source.path.isEmpty else { return }
         tab = .browse
         open(path: source.path, via: "citation", push: true)
+    }
+
+    public func openTranscript() {
+        guard let t = transcriptPath else { return }
+        open(path: t, via: "transcript", push: true)
+    }
+
+    public func requestSearchFocus() {
+        let from = tab == .ask ? "ask" : "browse"
+        tab = .browse
+        searchFocusRequested = true
+        track("library_search_focused", ["from_tab": .string(from)])
+    }
+
+    public func searchFocusHandled() { searchFocusRequested = false }
+
+    public func frameEnlarged(inEveryFrame: Bool, galleryCount: Int) {
+        track("library_frame_enlarged", ["section": .string(inEveryFrame ? "every_frame" : "body"), "frames_bucket": .string(Self.bucket(galleryCount))])
     }
 
     public func goBack() {
@@ -379,10 +459,11 @@ public final class LibraryStore: ObservableObject {
         selectedPath = path
         if !isArchiving { archiveState = .idle }
         related = []; relatedMessage = nil
-        documentBlocks = []; documentMessage = nil; sourceLink = nil
+        documentBlocks = []; documentMessage = nil; sourceLink = nil; transcriptPath = nil; header = nil
         documentTitle = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
 
         var kind = "other"
+        var highlighted = false
         if let text = readFile(path) {
             let blocks = NoteDocument.parse(text)
             let front = NoteDocument.frontMatter(text)
@@ -393,11 +474,14 @@ public final class LibraryStore: ObservableObject {
                 sourceLink = url
             }
             kind = Self.classify(path: path, front: front, hint: kindHint)
+            header = NoteHeader.make(text: text, path: path, kind: kind)
+            if let t = LinkRouter.transcriptPath(frontValue: front["transcript"], notePath: path, kbDir: kbDir), fileExists(t) { transcriptPath = t }
+            highlighted = SearchHighlight.containsMatch(blocks, terms: highlightTerms)
         } else {
             documentMessage = "This note could not be read."
         }
         currentKind = kind
-        track("library_note_opened", ["via": .string(via), "kind": .string(kind)])
+        track("library_note_opened", ["via": .string(via), "kind": .string(kind), "highlighted": .bool(highlighted)])
 
         loadRelated(path: path)
     }
@@ -409,7 +493,7 @@ public final class LibraryStore: ObservableObject {
         selectionTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let out = try await self.runner.run(LibraryArguments.related(path: path))
+                let out = try await self.runner.run(LibraryArguments.related(path: path, base: self.baseId))
                 guard generation == self.selectionGeneration else { return }
                 let reply = out.exitCode <= 1 ? LibraryJSON.decode(RelatedResponse.self, from: out.stdout) : nil
                 if let reply, reply.error == nil, !reply.results.isEmpty {
@@ -443,7 +527,7 @@ public final class LibraryStore: ObservableObject {
     public func archiveDuplicate(_ row: RelatedRow) {
         guard row.duplicate, let kept = selectedPath, row.path != kept, !isArchiving else { return }
         archiveState = .archiving(row.path)
-        let arguments = LibraryArguments.archive(path: row.path, keep: kept)
+        let arguments = LibraryArguments.archive(path: row.path, keep: kept, base: baseId)
         archiveTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -551,7 +635,7 @@ public final class LibraryStore: ObservableObject {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isAsking else { return }
         guard text.count <= 2000 else { askState = .failed(LibraryText.tooLong); return }
-        run(arguments: LibraryArguments.ask(question: text, save: saveAnswer), mode: "ask")
+        run(arguments: LibraryArguments.ask(question: text, save: saveAnswer, base: baseId), mode: "ask")
     }
 
     public func digest(_ mode: DigestMode) {
@@ -560,7 +644,7 @@ public final class LibraryStore: ObservableObject {
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-01"
-        run(arguments: LibraryArguments.digest(mode, since: f.string(from: now()), save: saveAnswer), mode: "digest")
+        run(arguments: LibraryArguments.digest(mode, since: f.string(from: now()), save: saveAnswer, base: baseId), mode: "digest")
     }
 
     public func stopAsking() {

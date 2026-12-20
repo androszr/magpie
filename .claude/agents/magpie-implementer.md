@@ -230,17 +230,18 @@ the orchestrator's dispatch rows bound how many of those there are.
   `Taste canvas:` line of your packet, and the canvas wins if the two ever
   differ.
 
-- **Money goes through the money module.** Never `Double(` an amount.
-- **Both plists, both entitlements.** A key added to a Debug file is added to
-  its Release twin in the same pass — `aps-environment` included, with
-  `development` in Debug and `production` in Release.
-- **UI on the main actor.** Store mutations that feed a view happen on the
-  main actor; long work happens off it and hops back.
-- **Tolerant decode** for any new persisted field.
-- **`.minute(.twoDigits)`**, never `.minute()`.
-- **Generated Swift is regenerated, never hand-edited.** If contracts or
-  tokens are generated from another tree, run the generator and commit its
-  output alongside.
+- **Money goes through the decimal helper.** Never `parseFloat`/`Number()` a
+  price, quantity, fee or rate.
+- **Colors come from tokens.** No hex outside the tokens file.
+- **`server-only`** at the top of any module reading `process.env` or the
+  database.
+- **Both shells.** A UI change lands on mobile and desktop in the same pass.
+- **Migrations are generated, never hand-edited, and additive.**
+- **No look of its own, no new look.** When the project defines no styling of
+  its own, new UI uses the Dark Army design kit in `design/web/` (`signal.css`
+  tokens and `.glass*` classes): content stays Signal, chrome becomes glass,
+  tint means press this, never glass on glass. A project that has its own look
+  keeps it.
 
 
 ## Report format
@@ -273,17 +274,15 @@ its first reason line one of `feel:`, `device:`, `judgement:`, `outside:` or
 `no-driver:` (saying what you tried), passing `manual_check.py` and `--reason`:
 numbered steps somebody can follow, then `Why not automated:`.
 
-**Drive a phone check yourself.** Use the simulator: `xcrun simctl bootstatus
-<device> -b` (boots it and waits until it is fully up), `install`, `launch`,
-then `xcrun simctl io booted screenshot manual-check/<date>-<slug>/<name>.png`,
-and the project's UI-test scheme through `xcodebuild test`. List the screenshots
-in `evidence.md`. Haptics, push delivery, the Lock Screen and anything that
-needs a real device stay `device:`. **Leave the simulator booted** and boot it
-before any `xcodebuild test`: `xcodebuild` shuts down a simulator it booted
-itself, and a cold boot cut short crashes the simulator's SpringBoard onto the
-person's screen. Never `simctl shutdown`, `erase` or `delete`, and never install
-a tool: with no simulator or UI-test scheme, the reason is `no-driver:` naming
-what you tried.
+**Drive a web check yourself.** Where `package.json` already depends on
+`@playwright/test`, start the app on a spare port in the background (`PORT=3999
+pnpm dev`), then `pnpm exec playwright test` or `pnpm exec playwright
+screenshot http://localhost:3999/<page> manual-check/<date>-<slug>/<name>.png`.
+Keep the screenshots and the trace in that folder, list them in `evidence.md`,
+and stop the dev server you started: a leftover one holds the port for the
+person's own run. Never install anything and never `pnpm dlx`. With no
+Playwright, the reason is `no-driver:` naming what you tried, and a Prep
+follow-up "add Playwright" is filed.
 
 **And say how it measured up.** When the card stated a success criterion —
 an `Objective:` block at the end of the instructions this run opened with —

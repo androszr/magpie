@@ -74,6 +74,7 @@ public enum FailureReason: Equatable {
             case "baseline_needs_video": return "Failed: the baseline needs a video file on this Mac"
             case "internal": return "Failed: something went wrong inside Magpie"
             case "cancelled": return "Cancelled"
+            case "unknown_base": return "Failed: that knowledge base is no longer listed"
             default: return "Failed (\(code))"
             }
         }
@@ -147,8 +148,12 @@ public struct Job: Identifiable, Codable, Equatable {
     public var title: String?
     public var latestStage: String?
     public var state: JobState
+    /// The knowledge base the job files into, stamped when it was queued. Nil for a job saved
+    /// before knowledge bases existed: it runs without `--base`, so on the current one.
+    public var kbId: String?
 
-    public init(id: UUID = UUID(), input: String, inputKind: InputKind, createdAt: Date = Date(), state: JobState = .queued) {
+    public init(id: UUID = UUID(), input: String, inputKind: InputKind, createdAt: Date = Date(), state: JobState = .queued,
+                kbId: String? = nil) {
         self.id = id
         self.input = input
         self.inputKind = inputKind
@@ -158,9 +163,10 @@ public struct Job: Identifiable, Codable, Equatable {
         self.title = nil
         self.latestStage = nil
         self.state = state
+        self.kbId = kbId
     }
 
-    private enum Keys: String, CodingKey { case id, input, inputKind, createdAt, startedAt, finishedAt, title, latestStage, state }
+    private enum Keys: String, CodingKey { case id, input, inputKind, createdAt, startedAt, finishedAt, title, latestStage, state, kbId }
 
     /// Every key is optional on read: an older or newer file never stops the app opening.
     public init(from decoder: Decoder) throws {
@@ -174,6 +180,7 @@ public struct Job: Identifiable, Codable, Equatable {
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil
         latestStage = (try? c.decodeIfPresent(String.self, forKey: .latestStage)) ?? nil
         state = ((try? c.decodeIfPresent(JobState.self, forKey: .state)) ?? nil) ?? .failed(reason: .unknown)
+        kbId = (try? c.decodeIfPresent(String.self, forKey: .kbId)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -187,6 +194,7 @@ public struct Job: Identifiable, Codable, Equatable {
         try c.encodeIfPresent(title, forKey: .title)
         try c.encodeIfPresent(latestStage, forKey: .latestStage)
         try c.encode(state, forKey: .state)
+        try c.encodeIfPresent(kbId, forKey: .kbId)
     }
 
     // MARK: reducer

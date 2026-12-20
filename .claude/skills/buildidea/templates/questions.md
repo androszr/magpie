@@ -10,54 +10,51 @@ Pick the branches that actually apply to the idea. Skip the rest.
 
 ## A. Surface
 
-> Where does this show up?
+> Where does this live?
 
-- A new screen
-- An existing screen — which one?
-- A widget or extension
-- No screen — data, networking or background behaviour only
+- New screen (a new route)
+- Extends an existing screen — which one?
+- A shared component used by several screens
+- Server-side only (engine, provider, API route) — no UI
 
 ## B. Data source
 
-> Where does the information come from?
+> Where does the data come from?
 
-- The app's own server API (through the existing client)
-- Data already on the device (store, keychain, defaults)
-- A system framework (photos, camera, location, health, calendar) — this is a
-  permission surface
-- Derived from data already loaded
+- Existing database tables, read via a Server Component
+- Needs a schema change (new column/table → migration)
+- A third-party service, fetched on the server
+- Derived in code from data already loaded
 
-## C. Offline and persistence
+## C. Scope
 
-*Ask only when the idea shows or edits data.*
+*Ask only when the idea could apply to one record or to all of them.*
 
-> What happens with no network?
+> Does this operate on one item or on the whole set?
 
-- Show the last known data, marked as stale
-- Show an empty state and retry when back
-- Queue the change and sync later
-- Not applicable — it is local only
+- The selected item only
+- The merged "all" view only
+- Both — and they must agree
+- Neither; it is independent
 
-## D. Background
+## D. Mutation shape
 
-*Ask only when the idea implies work while the app is not on screen.*
+> Does the user change data here?
 
-> Does this need to run in the background?
+- Read-only
+- A Server Action creating or updating one row
+- Bulk or multi-row change (needs a transaction)
 
-- No — foreground only
-- Refresh on a schedule (background refresh task)
-- Triggered by a push notification
-- Continuous (location, audio) — needs a background mode and a strong reason
+## E. Freshness
 
-## E. Permission
+*Ask only when a number on screen has to stay current.*
 
-*Ask only when branch B chose a system framework.*
+> How should this stay up to date?
 
-> When should the app ask for permission?
-
-- The first time the user taps the feature that needs it
-- On first launch, with an explanation screen first
-- Never proactively — only when the system forces it
+- Fetched once per page load
+- Refetched on an interval, gated on tab visibility (and business hours if any)
+- Pushed from the server
+- It does not change once shown
 
 ## F. Priority when the trade-off is real
 
@@ -65,7 +62,6 @@ Pick the branches that actually apply to the idea. Skip the rest.
 
 > If these conflict, which wins?
 
-- Fewer taps
-- Never show a stale number
-- Battery and data use
-- Match the platform's own conventions
+- Match the reference product's behaviour
+- Fewer taps on mobile
+- More information density on desktop

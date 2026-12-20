@@ -133,33 +133,35 @@ rules hold in every profile:
   written by a newer one. A new key gets a default on read; a removed key is
   still tolerated on load; a migration is additive.
 
-- **Money never touches a `Double`.** Name the money module every amount goes
-  through. The one exception is chart geometry, in the one file
-  `docs/context.md` names.
-- **A permission surface names its strings.** A step that reaches the camera,
-  microphone, speech, photos or location names the `NS…UsageDescription` key
-  and says it lands in **both** app plists.
-- **Every app plist starts with the dictation pair.** A plan that creates
-  the app plists (the scaffold, a new target) declares
-  `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription`
-  in both, same text, from the first commit: any free-text field is a
-  reachable microphone through the keyboard's dictation key, and
-  `scripts/check-privacy-strings.py` requires the pair whatever the plan
-  mentions.
-- **Freezing a guarded file checks its guard first.** A plan that tells the
-  builder to leave `ios/Config/` alone runs the privacy, ATS and
-  entitlement guards while planning; one already red is fixed as the plan's
-  first step, never left for the builder to find in a file it may not touch.
-- **Configuration changes name both twins.** Anything in `ios/Config/` comes in
-  pairs (Debug/Release entitlements, `Info` / `Info-Debug` plists); a plan
-  touching one names the other and says what stays identical.
-- **Background work names its registration.** A new background task names
-  its identifier and the `Info.plist` key it is added to.
-- **Persisted shapes decode tolerantly.** A new stored field says what its
-  default is when the key is absent.
-- **Screen plans name the seam.** A view's logic lives in a testable store or
-  pure function; the `MANUAL:` criterion, if any, is about what a real screen
-  shows, not about whether the logic works.
+The preflight profile is `.claude/skills/buildidea/PREFLIGHT-mac-python.md`;
+each bullet names its check id. A BLOCK is only where `tests/test_hermetic.py`
+would go red.
+
+- **Stdlib only, Python 3.9 (M2, M3 — BLOCK).** No `pip install`, no outside
+  import (outside tools are CLIs found by `magpie.toolpath.find_tool`), and
+  nothing newer than 3.9 (`tomllib`, `match`, `except*`, `strict=True`). The
+  gate runs on `/usr/bin/python3` 3.9.6.
+- **Subprocess and network have one home each (M4 WARN, M5 BLOCK).** Only
+  `magpie/tools.py` imports `subprocess`; only `magpie/fetch.py` imports the
+  network modules.
+- **Cookies are never stored (M7 — BLOCK).** Only
+  `--cookies-from-browser <browser>`; never `--cookies <file>`.
+- **Claude is the Mac's CLI (M8 — BLOCK, M6 WARN).** Through `magpie.claude`,
+  never the SDK or an API key; the app makes no network requests and
+  analytics stay local.
+- **Persisted shapes decode tolerantly (M9 — WARN).** A new stored field says
+  what its default is when the key is absent.
+- **Build output lives in a `build` folder (M10 — WARN).** `$SCRATCH/build` or
+  the session scratch folder, never bare `/tmp`.
+- **The app is not sandboxed and has no entitlements file (M11 — WARN).** It
+  must run `python3`, `claude`, `yt-dlp` and `ffmpeg`.
+- **A privacy-gated macOS API names its usage string (M12 — WARN).** The key
+  lands in the one bundle plist `app/Resources/Info.plist`.
+- **Screen plans name the seam (M13 — WARN).** A view's logic lives in
+  `MagpieCore` or a pure function; the `MANUAL:` criterion, if any, is about
+  what a real screen shows, not about whether the logic works.
+- **Plain zone stays plain (M1 — WARN).** Framework names, paths and tool
+  names go below `## Technical detail`.
 
 
 ## A screen change and the taste canvas
