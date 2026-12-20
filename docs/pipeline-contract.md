@@ -173,8 +173,12 @@ kept picture is then read on the Mac by Apple's text recognition in one helper r
 (`magpie/ocr/ocr_frames.swift`, compiled once with `xcrun swiftc -O` into `<settings
 folder>/tools/slide-ocr-<first 16 hex of the source's sha256>/` and reused; accurate
 level, Polish and English, no network, only the listed files). The helper prints one
-JSON line per picture as it finishes, so a run cut short keeps what it read; the
-pictures it never reached get one more run of their own and are then `missing`. Code
+JSON line per picture as it finishes, so a run cut short keeps what it read. It reads
+the first picture alone (Vision warms up for up to minutes; requests made meanwhile
+fail) and tries a failed picture once more. The pictures a run did not read (never
+reached, or an error) get one more run of their own; if fewer than half of all pictures
+are read after that, Claude reads the slides (below), otherwise the rest are
+`missing`. The helper run's timeout is 600 s plus 2 s a picture, at most 5,400 s. Code
 builds the record: lines under 0.4 confidence dropped; a line on more than 40% of the
 pictures (a handle, a logo, a side menu), counting OCR variants of it (a leading `×`/`X`
 dropped, then difflib ratio at least 0.85 with the same digits), is listed once at the
@@ -186,7 +190,7 @@ repeated (`same as …`). No Claude call reads slides. The final note call gets 
 record and may Read at most `LOOK_FRAMES` (48) pictures chosen as unread, then
 diagram-like, then with little text, then with none (a run of such pictures by its
 first); it names frames by file name, and code supplies each time. Only when the helper
-cannot be built or run, or read no picture at all (no developer tools, a compile or run
+cannot be built or run, or read fewer than half the pictures (no developer tools, a compile or run
 failure, a timeout, unreadable output; `MAGPIE_SLIDE_OCR=off` turns it off) does Claude
 read the slides as
 before, in batches of 30 (`--tools Read --add-dir <frames>`, at most 80 batches per

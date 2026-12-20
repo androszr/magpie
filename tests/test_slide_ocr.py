@@ -204,11 +204,11 @@ class RunTests(Base):
         self.assertIsNone(got["f_0008.jpg"])
 
     def test_timeout_scales_with_frames(self):
-        self.assertEqual(slide_ocr.ocr_timeout(10), 200)
+        self.assertEqual(slide_ocr.ocr_timeout(10), 620)
         self.assertEqual(slide_ocr.ocr_timeout(3000), 5400)
         names = ["f_%04d.jpg" % i for i in range(1, 11)]
         self.reader(ndjson(*({"name": n, "lines": []} for n in names))).read("/f", names)
-        self.assertEqual(self.seen[0]["timeout"], 200)
+        self.assertEqual(self.seen[0]["timeout"], 620)
 
     def test_nonzero_exit_is_run_failed(self):
         with self.assertRaises(OcrUnavailable) as cm:
@@ -294,6 +294,37 @@ class RunTests(Base):
         got = reader.read("/f", ["f_0001.jpg", "f_0002.jpg"])
         self.assertIsNotNone(got["f_0001.jpg"])
         self.assertIsNone(got["f_0002.jpg"])
+
+    def test_errored_frames_get_one_retry_of_their_own(self):
+        names = ["f_%04d.jpg" % i for i in range(1, 11)]
+        line = {"text": "Words", "confidence": 1.0, "box": [0.1, 0.5, 0.3, 0.05]}
+        cold = ndjson(*([{"name": names[0], "lines": [line]}]
+                        + [{"name": n, "error": "unreadable", "detail": "vision failed"} for n in names[1:]]))
+        warm = ndjson(*([{"name": n, "lines": [line]} for n in names[1:9]]
+                        + [{"name": names[9], "error": "unreadable"}]))
+        got = self.scripted((cold, 0), (warm, 0)).read("/f", names)
+        self.assertEqual(json.loads(self.seen[1]["input"])["frames"], names[1:])
+        self.assertEqual(sum(1 for v in got.values() if v is not None), 9)
+        self.assertIsNone(got[names[9]])     # still failing after its retry: missing
+        self.assertEqual(len(self.seen), 2)
+
+    def test_fewer_than_half_read_after_the_retry_falls_back(self):
+        names = ["f_%04d.jpg" % i for i in range(1, 11)]
+        line = {"text": "Words", "confidence": 1.0, "box": [0.1, 0.5, 0.3, 0.05]}
+        errors = [{"name": n, "error": "unreadable", "detail": "vision failed"} for n in names[4:]]
+        out = ndjson(*([{"name": n, "lines": [line]} for n in names[:4]] + errors))
+        with self.assertRaises(OcrUnavailable) as cm:
+            self.scripted((out, 0), (ndjson(*errors), 0)).read("/f", names)
+        self.assertEqual(cm.exception.reason, "run_failed")
+        self.assertEqual(len(self.seen), 2)
+
+    def test_exactly_half_read_is_kept(self):
+        names = ["f_%04d.jpg" % i for i in range(1, 5)]
+        line = {"text": "Words", "confidence": 1.0, "box": [0.1, 0.5, 0.3, 0.05]}
+        errors = [{"name": n, "error": "unreadable"} for n in names[2:]]
+        out = ndjson(*([{"name": n, "lines": [line]} for n in names[:2]] + errors))
+        got = self.scripted((out, 0), (ndjson(*errors), 0)).read("/f", names)
+        self.assertEqual([n for n in names if got[n] is None], names[2:])
 
     def test_a_timeout_before_any_frame_falls_back(self):
         reader = self.scripted(tools.TimeoutExpired(["x"], 1, output=b'{"schema": 1, "languages": []}\n'))
@@ -439,7 +470,8 @@ class RecordTests(unittest.TestCase):
     def test_constants_pinned(self):
         s = slide_ocr
         self.assertEqual((s.OCR_LANGUAGES, s.OCR_TIMEOUT_BASE, s.OCR_TIMEOUT_PER_FRAME, s.OCR_TIMEOUT_MAX),
-                         (("pl-PL", "en-US"), 180, 2, 5400))
+                         (("pl-PL", "en-US"), 600, 2, 5400))
+        self.assertEqual(s.OCR_MIN_READ_SHARE, 0.5)
         self.assertEqual((s.OCR_MAX_LINES, s.OCR_MAX_LINE_CHARS, s.COMPILE_TIMEOUT), (200, 500, 300))
         self.assertEqual((s.OCR_MIN_CONFIDENCE, s.OCR_MIN_HEIGHT, s.OCR_MIN_CHARS, s.OCR_TITLE_ZONE),
                          (0.4, 0.008, 6, 0.3))

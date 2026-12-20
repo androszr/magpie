@@ -36,11 +36,12 @@ COMPILE_TIMEOUT = 300
 PRUNE_AFTER_SECONDS = 7 * 24 * 3600   # an older helper's folder is removed only after a week
 
 OCR_LANGUAGES = ("pl-PL", "en-US")
-OCR_TIMEOUT_BASE = 180          # the first picture warms Vision up (68 s measured)
+OCR_TIMEOUT_BASE = 600          # the first picture warms Vision up (68 s idle, 245 s on a loaded Mac)
 OCR_TIMEOUT_PER_FRAME = 2
 OCR_TIMEOUT_MAX = 5400          # 2,400 frames
 OCR_MAX_LINES = 200
 OCR_MAX_LINE_CHARS = 500
+OCR_MIN_READ_SHARE = 0.5        # fewer pictures read than this, after the retry: Claude reads them
 
 OCR_MIN_CONFIDENCE = 0.4        # Vision's accurate level answers mostly 1.0, 0.5 or 0.3; 0.3 is noise
 OCR_MIN_HEIGHT = 0.008
@@ -260,8 +261,10 @@ def parse_output(stdout, names: Sequence[str]) -> Dict[str, Optional[List[OcrLin
 
 
 class VisionReader:
-    """Reads every listed picture in one helper run; frames a cut-short run never reached get one
-    more run of their own, then count as missing."""
+    """Reads every listed picture in one helper run. Frames that run did not read (never reached,
+    or answered with an error) get one more run of their own. When fewer than OCR_MIN_READ_SHARE
+    of the frames were read after that, the whole read fails (Claude reads the slides); otherwise
+    the rest count as missing."""
 
     def __init__(self, *, runner=tools.default_runner, ensure=ensure_helper):
         self._runner = runner
@@ -287,12 +290,14 @@ class VisionReader:
         names = list(names)
         helper = self._ensure(runner=self._runner)
         got, reason = self._run(helper, frames_dir, names)
-        unread = [n for n in names if n not in got]
-        if unread and got:
-            more, _ = self._run(helper, frames_dir, unread)
-            got.update(more)
+        retry = [n for n in names if got.get(n) is None]
+        if retry and got:
+            more, again = self._run(helper, frames_dir, retry)
+            got.update({n: v for n, v in more.items() if v is not None or n not in got})
+            reason = reason or again
         out = {n: got.get(n) for n in names}
-        if out and all(v is None for v in out.values()):
+        read = sum(1 for v in out.values() if v is not None)
+        if out and (read == 0 or read < OCR_MIN_READ_SHARE * len(out)):
             raise OcrUnavailable(reason or "run_failed")
         return out
 

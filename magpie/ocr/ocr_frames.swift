@@ -12,7 +12,8 @@
 //   {"name": "...", "error": "unreadable" | "bad_name"}       one line per frame, in finishing order
 // `box` is normalised 0-1 with the origin at the top-left. A run cut short still leaves every
 // finished frame on stdout. It opens only <dir>/<name> for names like f_0001.jpg, writes no file,
-// touches no network and reads no environment. Exit 0 when every frame line was written (per-frame
+// touches no network and reads no environment. A frame that fails is tried once more; its error
+// line carries the error text as "detail". Exit 0 when every frame line was written (per-frame
 // errors included), 2 on bad stdin. Builds clean in Swift 5 and Swift 6 language modes.
 import Foundation
 import Vision
@@ -39,8 +40,16 @@ struct Reader: Sendable {
     let dir: String
     let languages: [String]
 
+    /// One frame, tried twice: a request made while Vision is still warming up can fail at once.
     func read(_ name: String) -> [String: Any] {
         guard validName(name) else { return ["name": name, "error": "bad_name"] }
+        let first = attempt(name)
+        guard first["error"] != nil else { return first }
+        usleep(250_000)
+        return attempt(name)
+    }
+
+    private func attempt(_ name: String) -> [String: Any] {
         let url = URL(fileURLWithPath: dir).appendingPathComponent(name)
         let started = Date()
         let req = VNRecognizeTextRequest()
@@ -53,7 +62,7 @@ struct Reader: Sendable {
         do {
             try VNImageRequestHandler(url: url, options: [:]).perform([req])
         } catch {
-            return ["name": name, "error": "unreadable"]
+            return ["name": name, "error": "unreadable", "detail": String(String(describing: error).prefix(300))]
         }
         var lines: [[String: Any]] = []
         for observation in req.results ?? [] {
@@ -106,6 +115,13 @@ func run() -> Never {
     let reader = Reader(dir: dir, languages: wanted.filter { supported.contains($0) })
     let work = Work(count: names.count)
     work.emit(["schema": 1, "languages": reader.languages])
+    // The first frame alone: on a cold start Vision takes minutes to warm up, and requests made
+    // meanwhile by other workers fail at once.
+    if let index = work.take() {
+        autoreleasepool {
+            work.emit(reader.read(names[index]))
+        }
+    }
     DispatchQueue.concurrentPerform(iterations: max(1, min(ocrWorkers, names.count))) { _ in
         while let index = work.take() {
             autoreleasepool {
