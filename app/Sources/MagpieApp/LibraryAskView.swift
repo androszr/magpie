@@ -3,9 +3,19 @@ import SwiftUI
 
 struct LibraryAskView: View {
     @ObservedObject var library: LibraryStore
+    @State private var confirmingClearAll = false
+    @State private var hoveredID: UUID?
     @FocusState private var asking: Bool
 
     var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            mainColumn
+            Divider()
+            historyColumn
+        }
+    }
+
+    private var mainColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 TextField("Ask a question about your notes", text: $library.question)
@@ -20,6 +30,12 @@ struct LibraryAskView: View {
                         .strokeBorder(asking ? Signal.accent : Signal.line, lineWidth: 1))
                     .onSubmit { library.ask() }
                     .disabled(library.isAsking)
+                if library.canClear {
+                    Button { library.clearQuestion() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless)
+                        .help("Clear the question and the answer")
+                        .accessibilityLabel("Clear the question and the answer")
+                }
                 if library.isAsking {
                     Button("Stop") { library.stopAsking() }
                         .buttonStyle(SignalButton(variant: .danger, size: 12))
@@ -36,10 +52,77 @@ struct LibraryAskView: View {
             .toggleStyle(.checkbox)
             .disabled(library.isAsking)
             Rectangle().fill(Signal.line).frame(height: 1)
+            if library.showingSavedAnswer, let id = library.shownPastAskID,
+               let entry = library.pastAsks.first(where: { $0.id == id }) {
+                HStack {
+                    Text("Saved answer from \(entry.askedAt.formatted(.relative(presentation: .named)))")
+                        .font(Signal.prose(12)).foregroundStyle(Signal.muted)
+                    Button("Ask again") { library.askAgain(id) }.disabled(!entry.canAskAgain || library.isAsking)
+                }
+            }
             ScrollView { answer.frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding(20)
         .background(Signal.canvas)
+    }
+
+    private var historyColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("History").font(.headline)
+            if library.pastAsks.isEmpty {
+                Text("Questions you ask are kept here.").foregroundStyle(.secondary).font(.callout)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(library.pastAsks) { entry in historyRow(entry) }
+                    }
+                }
+            }
+            Button("Clear all") { confirmingClearAll = true }
+                .disabled(library.pastAsks.isEmpty || library.isAsking)
+                .confirmationDialog("Clear the whole history?", isPresented: $confirmingClearAll) {
+                    Button("Clear all", role: .destructive) { library.clearPastAsks() }
+                    Button("Cancel", role: .cancel) {}
+                }
+        }
+        .padding(12)
+        .frame(width: 260)
+    }
+
+    private func historyRow(_ entry: AskHistoryEntry) -> some View {
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title).lineLimit(1).truncationMode(.tail)
+                Text(entry.askedAt, style: .relative).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if hoveredID == entry.id {
+                Menu {
+                    Button("Ask again") { library.askAgain(entry.id) }.disabled(!entry.canAskAgain)
+                    Button("Delete", role: .destructive) { library.removePastAsk(entry.id) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).fixedSize()
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(entry.id == library.shownPastAskID ? Color.accentColor.opacity(0.18) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onTapGesture { library.showPastAsk(entry.id) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(entry.title)
+        .accessibilityAction { library.showPastAsk(entry.id) }
+        .accessibilityAction(named: "Ask again") { if entry.canAskAgain { library.askAgain(entry.id) } }
+        .accessibilityAction(named: "Delete") { library.removePastAsk(entry.id) }
+        .onHover { hoveredID = $0 ? entry.id : (hoveredID == entry.id ? nil : hoveredID) }
+        .contextMenu {
+            Button("Ask again") { library.askAgain(entry.id) }.disabled(!entry.canAskAgain)
+            Button("Delete", role: .destructive) { library.removePastAsk(entry.id) }
+        }
+        .disabled(library.isAsking)
     }
 
     private var digestMenu: some View {

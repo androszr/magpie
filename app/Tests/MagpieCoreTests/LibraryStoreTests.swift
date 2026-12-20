@@ -52,7 +52,7 @@ final class LibraryStoreTests: XCTestCase {
         runner = LibraryFakeRunner(); opener = LibraryFakeOpener(); events = LibraryEvents(); web = []; existing = []
     }
 
-    private func makeStore(kbExists: Bool = true, defaults: UserDefaults? = nil) -> LibraryStore {
+    private func makeStore(kbExists: Bool = true, defaults: UserDefaults? = nil, askHistory: AskHistory? = nil) -> LibraryStore {
         let events = self.events
         return LibraryStore(
             runner: runner, opener: opener, kbDir: "/kb",
@@ -63,7 +63,8 @@ final class LibraryStoreTests: XCTestCase {
             openWeb: { [unowned self] in self.web.append($0) },
             track: { events.add($0, $1) },
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
-            defaults: defaults
+            defaults: defaults,
+            askHistory: askHistory
         )
     }
 
@@ -615,6 +616,175 @@ final class LibraryStoreTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: clear and history
+
+    private func historyFile() -> AskHistory { AskHistory(url: tempDir().appendingPathComponent("ask-history.json")) }
+
+    func testClearEmptiesTheQuestionAndTheAnswer() async {
+        routeDefault()
+        let store = makeStore()
+        store.question = "What is new?"
+        store.ask(); await store.waitForAsk()
+        XCTAssertTrue(store.canClear)
+        store.clearQuestion()
+        XCTAssertEqual(store.question, "")
+        XCTAssertEqual(store.askState, .idle)
+        XCTAssertFalse(store.canClear)
+        let e = events.all.filter { $0.0 == "library_ask_cleared" }
+        XCTAssertEqual(e.count, 1)
+        XCTAssertEqual(e.first?.1["had_answer"], .bool(true))
+    }
+
+    func testClearIsRefusedWhileAsking() async {
+        runner.handler = { _ in try await Task.sleep(nanoseconds: 5_000_000_000); return fixtureOutput("library-answer-ok.json") }
+        let store = makeStore()
+        store.question = "Slow one"
+        store.ask()
+        XCTAssertTrue(store.isAsking)
+        store.clearQuestion()
+        XCTAssertEqual(store.question, "Slow one")
+        XCTAssertTrue(store.isAsking)
+        XCTAssertTrue(events.all.filter { $0.0 == "library_ask_cleared" }.isEmpty)
+        store.stopAsking()
+    }
+
+    func testAnAnswerIsRecordedNewestFirst() async {
+        routeDefault()
+        let store = makeStore()
+        store.question = "First"; store.ask(); await store.waitForAsk()
+        store.question = "Second"; store.ask(); await store.waitForAsk()
+        XCTAssertEqual(store.pastAsks.map(\.question), ["Second", "First"])
+        XCTAssertEqual(store.shownPastAskID, store.pastAsks.first?.id)
+        XCTAssertFalse(store.showingSavedAnswer)
+    }
+
+    func testAFailedOrStoppedQuestionIsNotRecorded() async throws {
+        runner.handler = { _ in fixtureOutput("library-answer-failed.json", exit: 1) }
+        let store = makeStore()
+        store.question = "Nope"; store.ask(); await store.waitForAsk()
+        XCTAssertTrue(store.pastAsks.isEmpty)
+        runner.handler = { _ in try await Task.sleep(nanoseconds: 5_000_000_000); return fixtureOutput("library-answer-ok.json") }
+        store.ask()
+        store.stopAsking()
+        await store.waitForAsk()
+        XCTAssertTrue(store.pastAsks.isEmpty)
+    }
+
+    func testEachDigestIsRecordedWithItsKind() async {
+        routeDefault()
+        let store = makeStore()
+        store.digest(.topic("agents")); await store.waitForAsk()
+        store.digest(.thisMonth); await store.waitForAsk()
+        store.digest(.baseline); await store.waitForAsk()
+        store.digest(.disagreements); await store.waitForAsk()
+        XCTAssertEqual(store.pastAsks.map(\.kind), [.disagreements, .baseline, .thisMonth, .topic])
+        XCTAssertEqual(store.pastAsks[3].topic, "agents")
+        XCTAssertEqual(store.pastAsks[2].since, "2027-01-01")
+        XCTAssertEqual(store.pastAsks[3].question, "")
+    }
+
+    func testShowingAPastAskDoesNotRunAnything() async {
+        routeDefault()
+        let store = makeStore()
+        store.question = "Remember me"; store.ask(); await store.waitForAsk()
+        let saved = store.pastAsks[0]
+        store.clearQuestion()
+        let before = runner.calls.count
+        store.showPastAsk(saved.id)
+        XCTAssertEqual(runner.calls.count, before)
+        XCTAssertEqual(store.askState, .answered(saved.answer))
+        XCTAssertEqual(store.question, "Remember me")
+        XCTAssertTrue(store.showingSavedAnswer)
+        XCTAssertEqual(events.all.last?.0, "library_history_used")
+        XCTAssertEqual(events.all.last?.1["action"], "shown")
+    }
+
+    func testAskAgainRunsAndAddsAFreshEntry() async {
+        routeDefault()
+        let store = makeStore()
+        store.question = "Again?"; store.ask(); await store.waitForAsk()
+        store.digest(.baseline); await store.waitForAsk()
+        let ask = store.pastAsks[1], digest = store.pastAsks[0]
+        store.askAgain(ask.id); await store.waitForAsk()
+        XCTAssertEqual(store.pastAsks.count, 3)
+        XCTAssertEqual(store.pastAsks[0].question, "Again?")
+        XCTAssertNotEqual(store.pastAsks[0].id, ask.id)
+        XCTAssertTrue(store.pastAsks.contains { $0.id == ask.id })
+        store.askAgain(digest.id); await store.waitForAsk()
+        XCTAssertEqual(store.pastAsks.count, 4)
+        XCTAssertEqual(store.pastAsks[0].kind, .baseline)
+        XCTAssertEqual(runner.calls(starting: "ask").count, 2)
+        XCTAssertEqual(runner.calls(starting: "digest").count, 2)
+    }
+
+    func testRemoveOneAndClearAll() async {
+        routeDefault()
+        let store = makeStore()
+        store.question = "A"; store.ask(); await store.waitForAsk()
+        store.question = "B"; store.ask(); await store.waitForAsk()
+        store.removePastAsk(store.pastAsks[1].id)
+        XCTAssertEqual(store.pastAsks.map(\.question), ["B"])
+        store.clearPastAsks()
+        XCTAssertTrue(store.pastAsks.isEmpty)
+        store.clearPastAsks()
+        let removed = events.all.filter { $0.0 == "library_history_removed" }
+        XCTAssertEqual(removed.map { $0.1["scope"] }, ["one", "all"])
+        XCTAssertEqual(removed.first?.1["entries_bucket"], "1-9")
+    }
+
+    func testHistorySurvivesAReopenAndShowsWithoutRunning() async {
+        routeDefault()
+        let file = historyFile()
+        let a = makeStore(askHistory: file)
+        a.question = "Keep me"; a.ask(); await a.waitForAsk()
+        let answer = a.pastAsks[0].answer
+        let calls = runner.calls.count
+        let b = makeStore(askHistory: file)
+        XCTAssertEqual(b.pastAsks.map(\.question), ["Keep me"])
+        b.showPastAsk(b.pastAsks[0].id)
+        XCTAssertEqual(b.askState, .answered(answer))
+        XCTAssertEqual(runner.calls.count, calls)
+    }
+
+    func testHistoryEventsCarryOnlySafeProperties() async {
+        routeDefault()
+        let store = makeStore()
+        store.question = "Secret question"; store.ask(); await store.waitForAsk()
+        store.digest(.topic("secret-topic")); await store.waitForAsk()
+        store.showPastAsk(store.pastAsks[1].id)
+        store.askAgain(store.pastAsks[0].id); await store.waitForAsk()
+        store.removePastAsk(store.pastAsks[0].id)
+        store.clearQuestion()
+        store.clearPastAsks()
+        let allowed: Set<String> = ["had_answer", "action", "kind", "age_bucket", "scope", "entries_bucket"]
+        let mine = events.all.filter { ["library_ask_cleared", "library_history_used", "library_history_removed"].contains($0.0) }
+        XCTAssertGreaterThanOrEqual(mine.count, 5)
+        for (_, props) in mine {
+            XCTAssertTrue(Set(props.keys).isSubset(of: allowed))
+            for v in props.values {
+                XCTAssertNotEqual(v, "Secret question"); XCTAssertNotEqual(v, "secret-topic")
+            }
+        }
+
+    }
+    func testAnUnreadableSavedAnswerShowsAFailureAndAClearedHighlight() async throws {
+        let file = historyFile()
+        try FileManager.default.createDirectory(at: file.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{\"schema\":1,\"entries\":[{\"question\":\"old\"}]}".utf8).write(to: file.url)
+        routeDefault()
+        let store = makeStore(askHistory: file)
+        let id = try XCTUnwrap(store.pastAsks.first?.id)
+        store.showPastAsk(id)
+        XCTAssertEqual(store.askState, .failed(LibraryText.savedAnswerUnreadable))
+        XCTAssertEqual(store.shownPastAskID, id)
+        XCTAssertTrue(store.showingSavedAnswer)
+        XCTAssertTrue(runner.calls(starting: "ask").isEmpty)
+        runner.handler = { _ in try await Task.sleep(nanoseconds: 5_000_000_000); return fixtureOutput("library-answer-ok.json") }
+        store.question = "New"; store.ask()
+        XCTAssertNil(store.shownPastAskID)
+        store.stopAsking()
     }
 
     // MARK: knowledge bases

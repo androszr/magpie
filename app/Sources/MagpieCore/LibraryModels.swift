@@ -269,7 +269,13 @@ public func unescapeAnswerText(_ s: String) -> String {
         .replacingOccurrences(of: "&amp;", with: "&")
 }
 
-public struct AnswerParagraph: Decodable, Equatable {
+/// The exact inverse of `unescapeAnswerText` (`&` first), so a saved answer reads back unchanged.
+public func escapeAnswerText(_ s: String) -> String {
+    s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+}
+
+public struct AnswerParagraph: Codable, Equatable {
     public var text = ""
     public var sources: [Int] = []
     enum CodingKeys: String, CodingKey { case text, sources }
@@ -277,9 +283,13 @@ public struct AnswerParagraph: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = unescapeAnswerText(c.lenient(.text, "")); sources = c.lenient(.sources, [])
     }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(escapeAnswerText(text), forKey: .text); try c.encode(sources, forKey: .sources)
+    }
 }
 
-public struct AnswerSource: Decodable, Equatable, Identifiable {
+public struct AnswerSource: Codable, Equatable, Identifiable {
     public var n = 0
     public var title = "", path = "", label = ""
     public var id: Int { n }
@@ -289,9 +299,14 @@ public struct AnswerSource: Decodable, Equatable, Identifiable {
         n = c.lenient(.n, 0); title = unescapeAnswerText(c.lenient(.title, "")); path = c.lenient(.path, "")
         label = unescapeAnswerText(c.lenient(.label, ""))
     }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(n, forKey: .n); try c.encode(escapeAnswerText(title), forKey: .title)
+        try c.encode(path, forKey: .path); try c.encode(escapeAnswerText(label), forKey: .label)
+    }
 }
 
-public struct AnswerResponse: Decodable, Equatable {
+public struct AnswerResponse: Codable, Equatable {
     public var status = "failed"
     public var mode = "ask"
     public var paragraphs: [AnswerParagraph] = []
@@ -313,6 +328,15 @@ public struct AnswerResponse: Decodable, Equatable {
         let saved: String? = c.optionalLenient(.savedPath)
         savedPath = (saved?.isEmpty ?? true) ? nil : saved
         warnings = c.lenient(.warnings, []); error = c.optionalLenient(.error)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(status, forKey: .status); try c.encode(mode, forKey: .mode)
+        try c.encode(paragraphs, forKey: .paragraphs); try c.encode(sources, forKey: .sources)
+        try c.encode(notCovered.map(escapeAnswerText), forKey: .notCovered)
+        try c.encode(uncited.map(escapeAnswerText), forKey: .uncited)
+        try c.encodeIfPresent(savedPath, forKey: .savedPath)
+        try c.encode(warnings, forKey: .warnings); try c.encodeIfPresent(error, forKey: .error)
     }
 
     public func source(_ n: Int) -> AnswerSource? { sources.first { $0.n == n } }

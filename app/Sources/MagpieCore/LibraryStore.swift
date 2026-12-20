@@ -25,6 +25,7 @@ public enum LibraryText {
     public static let noRelated = "No related notes yet"
     public static let simpleSearch = "Simple search in use."
     public static let listFailed = "The library could not be read. Try again."
+    public static let savedAnswerUnreadable = "This saved answer could not be read."
     public static let tooLong = "That question is too long. Keep it under 2,000 characters."
 
     public static let archiveButton = "Keep this one, archive the other"
@@ -100,6 +101,9 @@ public final class LibraryStore: ObservableObject {
     @Published public var question = ""
     @Published public var saveAnswer = false
     @Published public private(set) var askState: AskState = .idle
+    @Published public private(set) var pastAsks: [AskHistoryEntry] = []
+    @Published public private(set) var shownPastAskID: UUID?
+    @Published public private(set) var showingSavedAnswer = false
 
     public private(set) var kbDir: String
     /// The knowledge base every command names with `--base`; nil until the window is configured
@@ -117,6 +121,7 @@ public final class LibraryStore: ObservableObject {
     private let now: () -> Date
     private let defaults: UserDefaults?
     private let debounceNanos: UInt64
+    private let askHistory: AskHistory?
 
     private var history: [String] = []
     private var listingGeneration = 0
@@ -146,7 +151,8 @@ public final class LibraryStore: ObservableObject {
         openWeb: @escaping (URL) -> Void = { _ in },
         track: @escaping (String, [String: AnalyticsValue]) -> Void = { Analytics.track($0, $1) },
         now: @escaping () -> Date = Date.init,
-        defaults: UserDefaults? = nil
+        defaults: UserDefaults? = nil,
+        askHistory: AskHistory? = nil
     ) {
         self.runner = runner
         self.opener = opener
@@ -160,6 +166,8 @@ public final class LibraryStore: ObservableObject {
         self.track = track
         self.now = now
         self.defaults = defaults
+        self.askHistory = askHistory
+        self.pastAsks = askHistory?.load() ?? []
         if let data = defaults?.data(forKey: Self.filtersKey), let saved = try? JSONDecoder().decode(LibraryFilters.self, from: data) {
             self.filters = saved
         }
@@ -682,7 +690,8 @@ public final class LibraryStore: ObservableObject {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isAsking else { return }
         guard text.count <= 2000 else { askState = .failed(LibraryText.tooLong); return }
-        run(arguments: LibraryArguments.ask(question: text, save: saveAnswer, base: baseId), mode: "ask")
+        run(arguments: LibraryArguments.ask(question: text, save: saveAnswer, base: baseId), mode: "ask",
+            pending: PendingAsk(kind: .ask, question: text, topic: nil, since: nil))
     }
 
     public func digest(_ mode: DigestMode) {
@@ -691,7 +700,92 @@ public final class LibraryStore: ObservableObject {
         f.calendar = Calendar(identifier: .gregorian)
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-01"
-        run(arguments: LibraryArguments.digest(mode, since: f.string(from: now()), save: saveAnswer, base: baseId), mode: "digest")
+        let since = f.string(from: now())
+        var topic: String?
+        if case .topic(let slug) = mode { topic = slug }
+        var sinceKept: String?
+        if case .thisMonth = mode { sinceKept = since }
+        run(arguments: LibraryArguments.digest(mode, since: since, save: saveAnswer, base: baseId), mode: "digest",
+            pending: PendingAsk(kind: AskHistoryKind(mode), question: "", topic: topic, since: sinceKept))
+    }
+
+    // MARK: clearing and history
+
+    public var canClear: Bool { !isAsking && (!question.isEmpty || askState != .idle) }
+
+    public func clearQuestion() {
+        guard !isAsking else { return }
+        let hadAnswer = askState != .idle
+        question = ""
+        askState = .idle
+        shownPastAskID = nil
+        showingSavedAnswer = false
+        track("library_ask_cleared", ["had_answer": .bool(hadAnswer)])
+    }
+
+    public func showPastAsk(_ id: UUID) {
+        guard !isAsking, let entry = pastAsks.first(where: { $0.id == id }) else { return }
+        askState = entry.answer.status == "ok" ? .answered(entry.answer) : .failed(LibraryText.savedAnswerUnreadable)
+        question = entry.question
+        shownPastAskID = id
+        showingSavedAnswer = true
+        trackHistoryUse("shown", entry)
+    }
+
+    public func askAgain(_ id: UUID) {
+        guard !isAsking, let entry = pastAsks.first(where: { $0.id == id }), entry.canAskAgain else { return }
+        trackHistoryUse("asked_again", entry)
+        if let mode = entry.digestMode {
+            digest(mode)
+        } else {
+            question = entry.question
+            ask()
+        }
+    }
+
+    public func removePastAsk(_ id: UUID) {
+        guard pastAsks.contains(where: { $0.id == id }) else { return }
+        let before = pastAsks.count
+        pastAsks.removeAll { $0.id == id }
+        askHistory?.save(pastAsks)
+        if shownPastAskID == id { shownPastAskID = nil; showingSavedAnswer = false }
+        track("library_history_removed", ["scope": "one", "entries_bucket": .string(Self.historyCountBucket(before))])
+    }
+
+    public func clearPastAsks() {
+        guard !pastAsks.isEmpty else { return }
+        let before = pastAsks.count
+        pastAsks = []
+        askHistory?.save(pastAsks)
+        shownPastAskID = nil
+        showingSavedAnswer = false
+        track("library_history_removed", ["scope": "all", "entries_bucket": .string(Self.historyCountBucket(before))])
+    }
+
+    private func trackHistoryUse(_ action: String, _ entry: AskHistoryEntry) {
+        let kind = AskHistoryKind.known.contains(entry.kind) ? entry.kind.rawValue : "other"
+        track("library_history_used", ["action": .string(action), "kind": .string(kind),
+                                       "age_bucket": .string(Self.historyAgeBucket(from: entry.askedAt, to: now()))])
+    }
+
+    nonisolated static func historyAgeBucket(from: Date, to: Date) -> String {
+        let age = to.timeIntervalSince(from)
+        switch age {
+        case ..<3600: return "lt1h"
+        case ..<86_400: return "lt1d"
+        case ..<(7 * 86_400): return "lt7d"
+        case ..<(30 * 86_400): return "lt30d"
+        default: return "older"
+        }
+    }
+
+    nonisolated static func historyCountBucket(_ n: Int) -> String {
+        switch n {
+        case ...0: return "0"
+        case 1...9: return "1-9"
+        case 10...49: return "10-49"
+        default: return "50+"
+        }
     }
 
     public func stopAsking() {
@@ -707,8 +801,17 @@ public final class LibraryStore: ObservableObject {
     private var askStarted = Date()
     private func elapsedMs() -> Int { max(0, Int(now().timeIntervalSince(askStarted) * 1000)) }
 
-    private func run(arguments: [String], mode: String) {
+    struct PendingAsk {
+        let kind: AskHistoryKind
+        let question: String
+        let topic: String?
+        let since: String?
+    }
+
+    private func run(arguments: [String], mode: String, pending: PendingAsk) {
         askGeneration += 1
+        showingSavedAnswer = false
+        shownPastAskID = nil
         let generation = askGeneration
         lastMode = mode
         askStarted = now()
@@ -719,7 +822,7 @@ public final class LibraryStore: ObservableObject {
             do {
                 let out = try await self.runner.run(arguments)
                 guard generation == self.askGeneration else { return }
-                self.finish(out, mode: mode)
+                self.finish(out, mode: mode, pending: pending)
             } catch is CancellationError {
                 return
             } catch {
@@ -732,7 +835,7 @@ public final class LibraryStore: ObservableObject {
         }
     }
 
-    private func finish(_ out: LibraryOutput, mode: String) {
+    private func finish(_ out: LibraryOutput, mode: String, pending: PendingAsk) {
         guard out.exitCode <= 1, let reply = LibraryJSON.decode(AnswerResponse.self, from: out.stdout) else {
             askState = .failed(LibraryText.askFailure(reason: nil, notCovered: []))
             track("library_asked", ["mode": .string(mode), "status": "failed", "reason": "invalid_output", "sources_cited": 0,
@@ -743,6 +846,12 @@ public final class LibraryStore: ObservableObject {
         var reason = "none"
         if ok {
             askState = .answered(reply)
+            let entry = AskHistoryEntry(kind: pending.kind, question: pending.question, topic: pending.topic,
+                                        since: pending.since, askedAt: now(), answer: reply)
+            pastAsks = Array(([entry] + pastAsks).prefix(AskHistory.cap))
+            askHistory?.save(pastAsks)
+            shownPastAskID = entry.id
+            showingSavedAnswer = false
         } else {
             let known = ["nothing_retrieved", "claude_failed", "invalid_output", "nothing_cited"]
             reason = known.contains(reply.error ?? "") ? reply.error! : "invalid_output"

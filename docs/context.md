@@ -266,7 +266,7 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   only the latest generation lands; a question runs only on Return, one at a time. No web view:
   `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
-  reads note files itself (at most 2 MB). Models decode tolerantly. Ten `library_*` events,
+  reads note files itself (at most 2 MB). Models decode tolerantly. Thirteen `library_*` events,
   local only, never a query, question, title, channel, path or address. Rows show a video or article
   icon, a video's length and channel (an article's site) and a stand-in line when there is no
   summary; each filter section shows its 8 most common values with a "Show N more" button; several
@@ -277,6 +277,7 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   (the panel's colours and type, `DarkWindowAppearance` for the title bar); a note opens under a header
   card (`NoteHeader`, derived from its text: title, kind, channel, duration, topic chips, summary) with an
   "Open source" button, and the source opens through `LibraryStore.openSource`.
+  Ask history (plan `library-ask-clear-and-history`, 2026-12-19): answered questions and digests are kept, newest first, at most 200, in `~/Library/Application Support/Magpie/ask-history.json` (`MAGPIE_ASK_HISTORY`), shape `{"schema":1,"entries":[...]}`, 0600, decoded per entry with unknown keys kept on save; `AskHistory` in MagpieCore.
   Inbox (plan `dark-army:plans/2026-12-19-magpie-on-the-phone.md`, 2026-12-19): links from
   outside the popover (Dark Army's phone) arrive through `magpie enqueue` (`magpie.inbox`), which
   writes one `0600` JSON file per link into `<settings folder>/inbox` (`MAGPIE_INBOX`). The app's

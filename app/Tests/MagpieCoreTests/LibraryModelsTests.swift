@@ -143,6 +143,20 @@ final class LibraryModelsTests: XCTestCase {
         XCTAssertEqual(r.notCovered, ["P&L"])
     }
 
+    func testAnswerEncodesAndDecodesToTheSameValue() throws {
+        let fixture = try XCTUnwrap(LibraryJSON.decode(AnswerResponse.self, from: Fixture.data("library-answer-ok.json")))
+        let tricky = try XCTUnwrap(LibraryJSON.decode(AnswerResponse.self, from: Data("""
+        {"status":"ok","mode":"ask","paragraphs":[{"text":"a &lt; b &amp;amp; c &amp;lt;tag&amp;gt;","sources":[1]}],
+         "sources":[{"n":1,"title":"x &lt; y","path":"/kb/a.md","label":"&amp;lt;"}],"not_covered":["&lt;gap&gt;"],
+         "uncited":["u &amp; v"],"saved_path":"/kb/answers/a.md"}
+        """.utf8)))
+        XCTAssertEqual(tricky.paragraphs[0].text, "a < b &amp; c &lt;tag&gt;")
+        for original in [fixture, tricky] {
+            let data = try JSONEncoder().encode(original)
+            XCTAssertEqual(try JSONDecoder().decode(AnswerResponse.self, from: data), original)
+        }
+    }
+
     func testArchiveResponseDecodesBothShapesAndGarbage() throws {
         let ok = #"{"archived":"/kb/archive/a","note":"/kb/notes/a.md","kept":"/kb/notes/b.md","moved":["a.md"],"reindexed":true,"warnings":["x"],"extra":1}"#
         let a = try XCTUnwrap(LibraryJSON.decode(ArchiveResponse.self, from: Data(ok.utf8)))
