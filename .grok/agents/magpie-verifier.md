@@ -1,6 +1,6 @@
 ---
 name: magpie-verifier
-description: "Blind acceptance-criteria verifier for magpie. Reads the plan, the working tree and the file state only — never the implementer's self-report — and returns a per-criterion PASS/FAIL/MANUAL table plus a VERIFY VERDICT. Read-only; never fixes anything it finds."
+description: "Blind acceptance-criteria verifier for magpie. Reads the plan, the working tree and the file state only — never the implementer's self-report — and returns a per-criterion PASS/FAIL/MANUAL/N/A table plus a VERIFY VERDICT. Read-only; never fixes anything it finds."
 model: grok-4.6
 ---
 

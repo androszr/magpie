@@ -475,6 +475,15 @@ public final class LibraryStore: ObservableObject {
 
     public func openRelated(_ row: RelatedRow) { open(path: row.path, via: "related", push: true) }
 
+    /// A filed note shown from outside the window — the popover's Open, a
+    /// notification, the auto-open after an ingest: Browse, on that note.
+    /// Opening it here is instant; handing a `.md` to the Mac's default app
+    /// could cold-start Xcode, which took longer than the click's patience.
+    public func show(path: String) {
+        tab = .browse
+        open(path: path, via: "job", push: true)
+    }
+
     public func openCitation(_ source: AnswerSource) {
         guard !source.path.isEmpty else { return }
         tab = .browse

@@ -503,6 +503,17 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(events.all.contains { $0.0 == "library_note_opened" && $0.1["via"] == "citation" })
     }
 
+    func testAFiledNoteShownFromThePopoverOpensInBrowse() async {
+        routeDefault()
+        let store = makeStore()
+        store.tab = .ask
+        store.show(path: "/kb/notes/second.md")
+        await store.waitForSelection()
+        XCTAssertEqual(store.tab, .browse)
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        XCTAssertTrue(events.all.contains { $0.0 == "library_note_opened" && $0.1["via"] == "job" })
+    }
+
     func testDigestRunsThroughTheSameMachine() async {
         routeDefault()
         let store = makeStore()

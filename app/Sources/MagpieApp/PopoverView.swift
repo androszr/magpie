@@ -36,7 +36,11 @@ struct PopoverView: View {
             },
             onHidden: { store.panelHidden() }
         ))
-        .onAppear { store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true }
+        .onAppear {
+            // Hands the Library window's door to the note opener: Open shows the note there.
+            LibraryWindowDoor.openWindow = openWindow
+            store.panelShown(clipboard: { Self.clipboardText() }); fieldFocused = true
+        }
         .onReceive(NotificationCenter.default.publisher(for: RebuildController.changed)) { _ in
             rebuilding = RebuildController.shared.isBuilding
         }

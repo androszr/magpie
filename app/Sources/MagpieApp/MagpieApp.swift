@@ -6,7 +6,8 @@ import SwiftUI
 enum AppContext {
     static let command = PipelineCommand.live()
     static let store: JobsStore = {
-        let opener = WorkspaceNoteOpener()
+        // A filed note opens in the Library window, never by cold-starting an editor.
+        let opener = LibraryNoteOpener()
         // The notification centre raises an exception in an unbundled binary (swift run).
         let notifier: Notifier = Bundle.main.bundleIdentifier != nil ? UserNotificationNotifier(opener: opener) : SilentNotifier()
         let store = JobsStore(launcher: ProcessPipelineRunner(), history: JobHistory(), opener: opener, notifier: notifier)
