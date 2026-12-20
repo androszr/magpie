@@ -408,7 +408,11 @@ private struct JobRow: View {
         case .succeeded:
             HStack(spacing: 4) {
                 if store.canOpenNote(job) {
-                    Button("Open") { store.openNote(job) }.buttonStyle(SignalButton(variant: .secondary, size: 11))
+                    let opening = store.isOpeningNote(job)
+                    Button(opening ? "Opening\u{2026}" : "Open") { store.openNote(job) }
+                        .buttonStyle(SignalButton(variant: .secondary, size: 11))
+                        .disabled(opening)
+                        .opacity(opening ? 0.5 : 1)
                 }
                 removeButton
             }

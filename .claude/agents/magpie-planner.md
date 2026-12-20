@@ -133,35 +133,19 @@ rules hold in every profile:
   written by a newer one. A new key gets a default on read; a removed key is
   still tolerated on load; a migration is additive.
 
-The preflight profile is `.claude/skills/buildidea/PREFLIGHT-mac-python.md`;
-each bullet names its check id. A BLOCK is only where `tests/test_hermetic.py`
-would go red.
-
-- **Stdlib only, Python 3.9 (M2, M3 — BLOCK).** No `pip install`, no outside
-  import (outside tools are CLIs found by `magpie.toolpath.find_tool`), and
-  nothing newer than 3.9 (`tomllib`, `match`, `except*`, `strict=True`). The
-  gate runs on `/usr/bin/python3` 3.9.6.
-- **Subprocess and network have one home each (M4 WARN, M5 BLOCK).** Only
-  `magpie/tools.py` imports `subprocess`; only `magpie/fetch.py` imports the
-  network modules.
-- **Cookies are never stored (M7 — BLOCK).** Only
-  `--cookies-from-browser <browser>`; never `--cookies <file>`.
-- **Claude is the Mac's CLI (M8 — BLOCK, M6 WARN).** Through `magpie.claude`,
-  never the SDK or an API key; the app makes no network requests and
-  analytics stay local.
-- **Persisted shapes decode tolerantly (M9 — WARN).** A new stored field says
-  what its default is when the key is absent.
-- **Build output lives in a `build` folder (M10 — WARN).** `$SCRATCH/build` or
-  the session scratch folder, never bare `/tmp`.
-- **The app is not sandboxed and has no entitlements file (M11 — WARN).** It
-  must run `python3`, `claude`, `yt-dlp` and `ffmpeg`.
-- **A privacy-gated macOS API names its usage string (M12 — WARN).** The key
-  lands in the one bundle plist `app/Resources/Info.plist`.
-- **Screen plans name the seam (M13 — WARN).** A view's logic lives in
-  `MagpieCore` or a pure function; the `MANUAL:` criterion, if any, is about
-  what a real screen shows, not about whether the logic works.
-- **Plain zone stays plain (M1 — WARN).** Framework names, paths and tool
-  names go below `## Technical detail`.
+- **Money never touches a float.** Name the decimal helper every money step
+  goes through, and never plan a `parseFloat`/`Number()` on a price, quantity,
+  fee or rate.
+- **Both shells in the same plan.** A UI step says what mobile and desktop
+  each do, branching in code, never by hiding a duplicate tree.
+- **Data from a vendor is fetched on the server.** A plan that has a client
+  component call a vendor is wrong by construction — route it through the
+  server contract that already exists.
+- **Security-relevant plans name the reviewer.** Anything touching auth, the
+  proxy, an API route, the env schema, headers or dependencies lists the
+  security reviewer in its `Stages:` line and in a step.
+- **Migrations are additive and split.** A drop, rename or NOT NULL is two
+  deploys: stop writing → deploy → drop. Say which deploy each half is in.
 
 
 ## A screen change and the taste canvas

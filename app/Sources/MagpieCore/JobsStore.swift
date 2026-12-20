@@ -2,6 +2,16 @@ import Foundation
 
 public protocol NoteOpening {
     func open(path: String)
+    /// Opens the note and calls `done` once the system has handed it to an app
+    /// (or failed to). The default calls `open(path:)` and finishes at once.
+    func open(path: String, done: @escaping () -> Void)
+}
+
+extension NoteOpening {
+    public func open(path: String, done: @escaping () -> Void) {
+        open(path: path)
+        done()
+    }
 }
 
 private func onMain(_ work: @escaping @MainActor () -> Void) {
@@ -18,6 +28,8 @@ public final class JobsStore: ObservableObject {
     @Published public var jobs: [Job]
     /// The row to flash when the same link is pasted twice.
     @Published public private(set) var highlightedJobID: UUID?
+    /// Rows whose note is being opened right now: their Open button waits, and a second click does nothing.
+    @Published public private(set) var openingJobIDs: Set<UUID> = []
     @Published public private(set) var settings = MagpieSettings()
     /// Every knowledge base and the current one, from `magpie kb list --json`.
     @Published public private(set) var bases = KnowledgeBaseList.fallback()
@@ -241,10 +253,17 @@ public final class JobsStore: ObservableObject {
         return false
     }
 
+    public func isOpeningNote(_ job: Job) -> Bool { openingJobIDs.contains(job.id) }
+
     public func openNote(_ job: Job, trigger: String = "row_click") {
-        guard case .succeeded(let path?, _, _) = job.state, fileExists(path) else { return }
-        opener.open(path: path)
+        guard case .succeeded(let path?, _, _) = job.state, fileExists(path),
+              !openingJobIDs.contains(job.id) else { return }
+        let id = job.id
+        openingJobIDs.insert(id)
         Analytics.track("note_opened", ["trigger": .string(trigger)])
+        opener.open(path: path) { [weak self] in
+            onMain { self?.openingJobIDs.remove(id) }
+        }
     }
 
     /// "Open knowledge base": shows the current knowledge base's folder in Finder when it exists.

@@ -24,6 +24,17 @@ final class FakeOpener: NoteOpening {
     func open(path: String) { opened.append(path) }
 }
 
+/// An opener whose app is slow to come up: the open finishes only when the test says so.
+final class SlowOpener: NoteOpening {
+    var opened: [String] = []
+    var pending: [() -> Void] = []
+    func open(path: String) { opened.append(path) }
+    func open(path: String, done: @escaping () -> Void) {
+        opened.append(path)
+        pending.append(done)
+    }
+}
+
 @MainActor
 final class JobsStoreTests: XCTestCase {
     private var launcher = FakeLauncher()
@@ -153,6 +164,26 @@ final class JobsStoreTests: XCTestCase {
         XCTAssertFalse(s2.canOpenNote(missing))
         s2.openNote(missing)
         XCTAssertEqual(opener.opened, ["/kb/n.md"])
+    }
+
+    func testOpenNoteIgnoresRepeatClicksWhileOpening() {
+        existing = ["/kb/n.md"]
+        let slow = SlowOpener()
+        let s = JobsStore(launcher: launcher, history: history, opener: slow, fileExists: { [existing] in existing.contains($0) })
+        s.draft = "https://example.com/a"; s.ingest()
+        launcher.launches[0].onEvent(okResult("/kb/n.md"))
+        launcher.launches[0].onExit(0, false, "")
+        let job = s.jobs[0]
+
+        s.openNote(job)
+        XCTAssertTrue(s.isOpeningNote(job))
+        s.openNote(job)
+        XCTAssertEqual(slow.opened, ["/kb/n.md"], "a second click while the note is opening does nothing")
+
+        slow.pending.removeFirst()()
+        XCTAssertFalse(s.isOpeningNote(job))
+        s.openNote(job)
+        XCTAssertEqual(slow.opened, ["/kb/n.md", "/kb/n.md"], "once opened, Open works again")
     }
 
     func testTerminalTransitionSavesHistory() {
