@@ -3,6 +3,7 @@ import SwiftUI
 
 struct LibraryNoteList: View {
     @ObservedObject var library: LibraryStore
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -10,6 +11,7 @@ struct LibraryNoteList: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search notes", text: $library.query)
                     .textFieldStyle(.plain)
+                    .focused($searchFocused)
                 if !library.query.isEmpty {
                     Button { library.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -23,6 +25,14 @@ struct LibraryNoteList: View {
             content
         }
         .navigationTitle("Notes")
+        .onChange(of: library.searchFocusRequested) { _, _ in takeFocusIfRequested() }
+        .onAppear { takeFocusIfRequested() }
+    }
+
+    private func takeFocusIfRequested() {
+        guard library.searchFocusRequested else { return }
+        searchFocused = true
+        library.searchFocusHandled()
     }
 
     @ViewBuilder private var content: some View {
@@ -41,8 +51,8 @@ struct LibraryNoteList: View {
             })) {
                 ForEach(library.rows) { row in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(row.displayTitle).font(.headline).lineLimit(2)
-                        if !row.summary.isEmpty { Text(row.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+                        Text(highlighted(row.displayTitle, terms: library.highlightTerms)).font(.headline).lineLimit(2)
+                        if !row.summary.isEmpty { Text(highlighted(row.summary, terms: library.highlightTerms)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
                         Text([row.ingested, row.kind].filter { !$0.isEmpty }.joined(separator: "  "))
                             .font(.caption).foregroundStyle(.tertiary)
                     }

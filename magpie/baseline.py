@@ -17,7 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
-from magpie import kb_index, prompts
+from magpie import kb_index, mdsafe, prompts
 from magpie import frames as frames_mod
 from magpie import video as video_mod
 from magpie.analytics import track
@@ -242,20 +242,20 @@ def render_baseline(baseline: Dict[str, Any], note_rel_path: str, note_title: st
              "source: " + _q(source), "source_note: " + _q(note_rel_path),
              "generated: " + _q(generated.isoformat()),
              "topics: [%s]" % ", ".join(_q(t) for t in baseline["topics"]), "---", "",
-             "# Where we are today", "", "## In one paragraph", "", baseline["summary"], ""]
+             "# Where we are today", "", "## In one paragraph", "", mdsafe.escape(baseline["summary"]), ""]
     for key, heading in SECTION_KEYS:
         lines += ["## " + heading, ""]
         claims = baseline["sections"].get(key) or []
         if not claims:
             lines.append(EMPTY)
         for text, ats, frames in claims:
-            lines.append("- %s (%s)" % (text, _evidence(ats, frames, ft, hours)))
+            lines.append("- %s (%s)" % (mdsafe.escape(text), _evidence(ats, frames, ft, hours)))
         lines.append("")
     lines += ["## Open questions", ""]
-    lines += ["- " + q for q in baseline["open_questions"]] or [EMPTY]
+    lines += ["- " + mdsafe.escape(q) for q in baseline["open_questions"]] or [EMPTY]
     lines += ["", "## Sources", "",
-              "- Film note: [%s](%s)" % (note_title.replace("[", "(").replace("]", ")"), note_rel_path),
-              "- Video file: %s" % os.path.basename(source.replace("file://", "", 1))]
+              "- Film note: [%s](%s)" % (mdsafe.escape(note_title.replace("[", "(").replace("]", ")")), note_rel_path),
+              "- Video file: %s" % mdsafe.escape(os.path.basename(source.replace("file://", "", 1)))]
     for t in baseline["topics"]:
         lines.append("- Topic: [%s](topics/%s.md)" % (t, t))
     return "\n".join(lines) + "\n"

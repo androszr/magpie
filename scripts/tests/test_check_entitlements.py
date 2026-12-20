@@ -2,8 +2,7 @@
 
 Every case runs the guard as a subprocess against doctored copies in a temp
 directory, through its path arguments — the real entitlements are never
-written. The one no-argument case reads the real tree and must stay green; it is
-skipped when the repo has no `ios/` folder.
+written. The one no-argument case reads the real tree and must stay green.
 """
 
 import os
@@ -15,7 +14,7 @@ import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO_ROOT, 'scripts', 'check-entitlements.py')
-HAS_IOS_TREE = os.path.isdir(os.path.join(REPO_ROOT, 'ios'))
+SKIP_LINE = 'entitlements: skipped (no ios/ app in this tree)'
 
 
 def run(*paths: str, cwd: str = REPO_ROOT) -> subprocess.CompletedProcess:
@@ -132,9 +131,31 @@ class CheckEntitlementsTests(unittest.TestCase):
         self.assertFails(result)
         self.assertIn('pass exactly two entitlements paths, or none', result.stdout)
 
-    @unittest.skipUnless(HAS_IOS_TREE, 'no ios/ folder in this repo; the real-tree check has nothing to read')
     def test_no_arguments_checks_the_real_tree_and_passes(self) -> None:
-        self.assertPasses(run())
+        result = run()
+        if os.path.isdir(os.path.join(REPO_ROOT, 'ios')):
+            self.assertPasses(result)
+        else:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout, SKIP_LINE + '\n')
+            self.assertEqual(result.stderr, '')
+
+    def test_no_arguments_without_ios_skips_with_one_line(self) -> None:
+        result = run(cwd=self.tmp)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, SKIP_LINE + '\n')
+        self.assertEqual(result.stderr, '')
+
+    def test_no_arguments_with_empty_ios_still_fails(self) -> None:
+        os.makedirs(os.path.join(self.tmp, 'ios'))
+        result = run(cwd=self.tmp)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('skipped', result.stdout)
+
+    def test_explicit_missing_file_still_fails(self) -> None:
+        result = run(os.path.join(self.tmp, 'nope-a'), os.path.join(self.tmp, 'nope-b'), cwd=self.tmp)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('skipped', result.stdout)
 
     def tree(self, debug_name: str, debug: dict, release: dict) -> None:
         config = os.path.join(self.tmp, 'ios', 'Config')

@@ -226,15 +226,15 @@ struct PopoverView: View {
             }
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
             HStack(spacing: 6) {
-                GlassChipButton(icon: "books.vertical", title: "Library…", help: "Library (\u{2318}L)") { show("library") }
+                GlassChipButton(icon: "books.vertical", title: nil, help: "Library (\u{2318}L)") { show("library") }
                     .keyboardShortcut("l", modifiers: .command)
-                GlassChipButton(icon: "folder", title: "Folder", help: "Open knowledge base (\u{2318}K)") {
+                GlassChipButton(icon: "folder", title: nil, help: "Open knowledge base (\u{2318}K)") {
                     noKnowledgeBase = !store.openKnowledgeBase()
                 }
                 .keyboardShortcut("k", modifiers: .command)
-                GlassChipButton(icon: "terminal", title: "Ask", help: "Ask in Terminal (\u{2318}T)") { openTerminal() }
+                GlassChipButton(icon: "terminal", title: nil, help: "Terminal (\u{2318}T)") { openTerminal() }
                     .keyboardShortcut("t", modifiers: .command)
-                GlassChipButton(icon: "stethoscope", title: "Doctor", help: "Doctor (\u{2318}D)") { show("doctor") }
+                GlassChipButton(icon: "stethoscope", title: nil, help: "Doctor (\u{2318}D)") { show("doctor") }
                     .keyboardShortcut("d", modifiers: .command)
                 GlassChipButton(icon: "gearshape", title: nil, help: "Settings (\u{2318},)") { show("settings") }
                     .keyboardShortcut(",", modifiers: .command)

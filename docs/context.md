@@ -78,6 +78,16 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   fallback), then `magpie.understand` (mission + `prompts/understand.md`, Claude
   with no tools and an empty cwd, JSON validated and repaired in code, one
   retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
+  Links are scrubbed by `magpie.links.scrub_url` (secret query parameters, userinfo, credential
+  fragment parameters, tracking tags) before anything is persisted: the page is fetched through the
+  original link, the note's `source` and `Link:` details carry the tidied one, `kb.render_note`
+  scrubs again as a backstop and `kb_db.source_key` scrubs before comparing.
+  Audio on an article page (2026-12-20, direct request): `magpie.page_audio` finds the page's
+  own audio (`og:audio`, else the first `<audio>`), `fetch.fetch_media` downloads it under the
+  same guard (600 MB, 30 min), and the video path's `transcribe` writes it down with the local
+  model (ffmpeg's input guard is `media_input.audio_guard_args()`); the transcript joins the
+  text Claude reads and the source text file. Failure never fails the article
+  (`audio_not_transcribed`). Contract: `docs/pipeline-contract.md`, "Audio on an article page".
 - `magpie.youtube` (2026-12-19, plan
   `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
   one video through yt-dlp in Dark Army's scouting reader's order (2026-12-19): signed
@@ -255,8 +265,8 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   only the latest generation lands; a question runs only on Return, one at a time. No web view:
   `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
-  reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
-  local only, never a query, question, title or path.
+  reads note files itself (at most 2 MB). Models decode tolerantly. Six `library_*` events,
+  local only, never a query, question, title or path. Reading aids (plan `library-reading-conveniences`): ⌘F focuses search, `SearchHighlight` marks the listing's words in rows and the reader, `NoteImages` + `FrameViewer` enlarge a frame with previous/next, `LinkRouter.transcriptPath` gates the Transcript button.
   Inbox (plan `dark-army:plans/2026-12-19-magpie-on-the-phone.md`, 2026-12-19): links from
   outside the popover (Dark Army's phone) arrive through `magpie enqueue` (`magpie.inbox`), which
   writes one `0600` JSON file per link into `<settings folder>/inbox` (`MAGPIE_INBOX`). The app's
@@ -284,11 +294,14 @@ Decisions, all 2026-12-19:
   keychain sign-in. Residual: plugins are still listed, but no hook runs. Ask in Terminal is
   unchanged on purpose.
 - The five iOS build, test and guard gates and the two iOS workflows were
-  removed; the iOS guard scripts under `scripts/` and the iOS preflight profile
-  stay on disk, dormant, and nothing runs them (same plan).
-  Their tests in `scripts/tests/` are not a gate either: no plan lists them as an
-  acceptance criterion, and the two that read the real tree skip while the repo
-  has no `ios/` folder.
+  removed; the iOS guard scripts under `scripts/` stay on disk. The three guards
+  (`check-entitlements`, `check-privacy-strings`, `check-keychain-group`) print one
+  "skipped" line and exit 0 when run bare in a tree with no ios/ folder; the verifier,
+  `/app-audit` and the still-tracked `ios.yml` still run them (same plan).
+- The iOS preflight profile was replaced on 2026-12-19 by
+  `.claude/skills/buildidea/PREFLIGHT-mac-python.md` (checks M1-M13; BLOCK only
+  where `tests/test_hermetic.py` would fail), plan
+  `plans/2026-12-19-mac-python-preflight-profile.md`.
 
 ## Conventions
 
@@ -300,20 +313,20 @@ coding.
 1. **Stdlib-only Python 3.9 pipeline.** Every module in `magpie/` starts with
    `from __future__ import annotations`, imports only the standard library and
    `magpie.*`, and parses with `ast.parse(..., feature_version=(3, 9))`.
-   *(tests/test_hermetic.py, verifier)*
+   *(tests/test_hermetic.py, preflight M2/M3, verifier)*
 2. **Tools are faked subprocess seams.** Only `magpie/tools.py` imports
    `subprocess`; claude, yt-dlp, ffmpeg, mw, the extractor and curl run through
    it; no test runs a real tool, the network, the real `~/Magpie` folder or the
-   real claude CLI. *(tests/test_hermetic.py, verifier grep)*
+   real claude CLI. *(tests/test_hermetic.py, preflight M4, verifier grep)*
 3. **Nothing leaves the Mac.** No module in `magpie/` except `magpie/fetch.py`
    (the single guarded page fetch) imports `urllib.request`, `http.client`,
    `socket`, `ssl` or `smtplib`; other network happens only inside the
    named local tools; nothing is uploaded or posted; MacWhisper cloud engines
    are never selected; Claude runs only as the Mac's CLI, never with an API key
-   or the SDK. *(test_hermetic, security reviewer)*
+   or the SDK. *(test_hermetic, preflight M5/M6/M8, security reviewer)*
 4. **Cookies are never stored.** yt-dlp reads the session with
    `--cookies-from-browser <browser>` only; never a cookie file, and never a
-   cookie in a file, note, log, analytics event or test fixture. *(security
+   cookie in a file, note, log, analytics event or test fixture. *(preflight M7, security
    reviewer, verifier grep)*
 5. **Local analytics only.** Every event goes through `magpie/analytics.py`
    `track()` to a local JSONL file; safe props only; `analytics/events.md`
