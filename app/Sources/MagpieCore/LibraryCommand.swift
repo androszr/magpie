@@ -55,6 +55,10 @@ public enum LibraryArguments {
 
     public static func facets(base: String?) -> [String] { head("facets", base) + ["--json"] }
 
+    public static func archive(path: String, keep: String, base: String? = nil) -> [String] {
+        head("archive", base) + ["--keep", keep, "--json", "--", path]
+    }
+
     public static func related(path: String, base: String? = nil) -> [String] { head("related", base) + [path, "--json"] }
 
     public static func ask(question: String, save: Bool, base: String? = nil) -> [String] {
@@ -73,9 +77,11 @@ public enum LibraryArguments {
         return a + ["--json"]
     }
 
-    /// 15 s for the quick commands, 330 s for the ones that call Claude.
+    /// 15 s for the quick commands, 120 s for archiving (lock wait, moves, a rebuild), 330 s for the ones that call Claude.
     public static func timeout(for arguments: [String]) -> TimeInterval {
-        ["ask", "digest"].contains(arguments.first ?? "") ? 330 : 15
+        let first = arguments.first ?? ""
+        if ["ask", "digest"].contains(first) { return 330 }
+        return first == "archive" ? 120 : 15
     }
 }
 

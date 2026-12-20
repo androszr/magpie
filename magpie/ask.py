@@ -277,7 +277,7 @@ def retrieve(kb_dir, question: str) -> Tuple[List[Source], str, List[str]]:
 
 def _allowed(rel: str) -> bool:
     first = rel.split("/", 1)[0]
-    return first not in ("answers", "topics", "entities") and rel != "index.md"
+    return first not in ("answers", "topics", "entities", "archive") and rel != "index.md"
 
 
 # ---------------------------------------------------------------- digest selection

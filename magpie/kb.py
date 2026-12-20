@@ -100,6 +100,7 @@ def _q(s: str) -> str:
 
 TRANSCRIPT_SUFFIX = ".transcript.md"
 SOURCE_SUFFIX = ".source.md"
+FRAMES_SUFFIX = "-frames"
 BASELINE_WORDS = {"new": "New", "confirms": "Confirms it", "extends": "Extends it",
                   "contradicts": "Contradicts it", "unrelated": "Unrelated"}
 
@@ -110,6 +111,31 @@ def is_transcript(name: str) -> bool:
 
 def is_source(name: str) -> bool:
     return str(name).endswith(SOURCE_SUFFIX)
+
+
+def note_family(notes: Path, stem: str) -> List[Path]:
+    """The note and every file filed with it: `<stem>.md`, then each `<stem>.<x>` that is not another
+    note, then the `<stem>-frames` folder. Never a neighbour such as `<stem>-2.md`."""
+    notes = Path(notes)
+    out = [notes / (stem + ".md")]
+    rest = []
+    names = sorted(os.listdir(str(notes)))
+    # Longer-named notes (`<stem>.y.md`) that own their own sidecars: never take those.
+    owners = [n[:-3] for n in names
+              if n.startswith(stem + ".") and n != stem + ".md" and n.endswith(".md") and not (is_transcript(n) or is_source(n))]
+    for name in names:
+        if name.startswith(".") or name == stem + ".md" or not name.startswith(stem + "."):
+            continue
+        if name.endswith(".md") and not (is_transcript(name) or is_source(name)):
+            continue
+        if any(name.startswith(p + ".") or name == p + FRAMES_SUFFIX for p in owners):
+            continue
+        rest.append(notes / name)
+    out += rest
+    frames = notes / (stem + FRAMES_SUFFIX)
+    if frames.is_dir():
+        out.append(frames)
+    return out
 
 
 _RESERVED_KEYS = ("title", "source", "kind", "ingested", "topics", "transcript",
@@ -195,12 +221,12 @@ def render_note(note: Note, stem: str = "") -> str:
         for t, frame, text in v.observations:
             lines.append("- **[%s]** %s" % (t, esc(text)))
             if frame in v.thumbs:
-                lines.append("  ![%s](%s-frames/%s)" % (t, stem, frame))
+                lines.append("  ![%s](%s%s/%s)" % (t, stem, FRAMES_SUFFIX, frame))
     if v is not None and any(frame in v.thumbs for _, frame in v.frames):
         lines += ["", "## Every frame", ""]
         for t, frame in v.frames:
             if frame in v.thumbs:
-                lines.append("- **[%s]** ![%s](%s-frames/%s)" % (t, t, stem, frame))
+                lines.append("- **[%s]** ![%s](%s%s/%s)" % (t, t, stem, FRAMES_SUFFIX, frame))
     lines += ["", "## Source details", ""]
     details = [esc(d) for d in note.source_details]
     if note.source_link:
@@ -241,7 +267,7 @@ def _write_video_note(kb_dir, note: Note, base: str) -> Path:
         stem = base if n == 1 else "%s-%d" % (base, n)
         target = notes / (stem + ".md")
         side = notes / (stem + TRANSCRIPT_SUFFIX)
-        frames = notes / (stem + "-frames")
+        frames = notes / (stem + FRAMES_SUFFIX)
         if target.exists() or side.exists() or frames.exists():
             continue
         text = render_note(note, stem)

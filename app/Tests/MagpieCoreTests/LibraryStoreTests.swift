@@ -709,4 +709,175 @@ final class LibraryStoreTests: XCTestCase {
         again.select(again.rows[0]); await again.waitForSelection()
         XCTAssertEqual(events.all.last(where: { $0.0 == "library_note_opened" })?.1["highlighted"], .bool(true))
     }
+
+    // MARK: archiving a duplicate
+
+    private func routeArchive(_ archive: @escaping ([String]) async throws -> LibraryOutput) {
+        routeDefault()
+        let base = runner.handler
+        runner.handler = { args in
+            if args.first == "archive" { return try await archive(args) }
+            return try await base(args)
+        }
+    }
+
+    private func archiveOk() -> LibraryOutput {
+        LibraryOutput(stdout: Data(#"{"archived":"/kb/archive/again","note":"/kb/notes/again.md","kept":"/kb/notes/agents.md","moved":["again.md"],"reindexed":true,"warnings":[]}"#.utf8), exitCode: 0)
+    }
+
+    private func openedStore() async -> LibraryStore {
+        let store = makeStore()
+        store.windowOpened(); await store.waitForListing()
+        store.select(store.rows[0]); await store.waitForSelection()
+        return store
+    }
+
+    func testArchiveDuplicateSendsKeepAndRefreshesListAndRelated() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        let listsBefore = runner.calls(starting: "list").count
+        let relatedBefore = runner.calls(starting: "related").count
+        let dup = store.related[1]
+        store.archiveDuplicate(dup)
+        await store.waitForArchive()
+        XCTAssertEqual(runner.calls(starting: "archive"),
+                       [["archive", "--keep", "/kb/notes/agents.md", "--json", "--", "/kb/notes/again.md"]])
+        await store.waitForListing(); await store.waitForSelection()
+        XCTAssertGreaterThan(runner.calls(starting: "list").count, listsBefore)
+        XCTAssertGreaterThan(runner.calls(starting: "related").count, relatedBefore)
+        XCTAssertEqual(store.archiveState, .archived(LibraryText.archived("Agents again")))
+    }
+
+    func testArchiveDuplicateDropsTheRowAndTheBackStep() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        store.openRelated(store.related[1]); await store.waitForSelection()
+        store.goBack(); await store.waitForSelection()
+        // Back history now empty; push the archived path again, then return to the kept note.
+        store.openRelated(store.related[1]); await store.waitForSelection()
+        XCTAssertTrue(store.canGoBack)
+        store.openRelated(RelatedRow.testRow(path: "/kb/notes/agents.md")); await store.waitForSelection()
+        let dup = RelatedRow.testRow(path: "/kb/notes/again.md", duplicate: true)
+        store.archiveDuplicate(dup)
+        await store.waitForArchive()
+        XCTAssertFalse(store.related.contains { $0.path == "/kb/notes/again.md" })
+        store.goBack(); await store.waitForSelection()
+        XCTAssertNotEqual(store.selectedPath, "/kb/notes/again.md")
+    }
+
+    func testArchiveFailureShowsThePutBackSentenceAndKeepsTheRows() async {
+        routeArchive { _ in LibraryOutput(stdout: Data(#"{"error":"move_failed","folder":null,"moved":[],"left":["again.md"]}"#.utf8), exitCode: 1) }
+        let store = await openedStore()
+        let before = store.related
+        store.archiveDuplicate(store.related[1])
+        await store.waitForArchive()
+        XCTAssertEqual(store.archiveState, .failed(LibraryText.archiveFailed(reason: "move_failed")))
+        XCTAssertTrue(LibraryText.archiveFailed(reason: "move_failed").contains("put back"))
+        XCTAssertEqual(store.related, before)
+        let last = events.all.last { $0.0 == "library_duplicate_archived" }
+        XCTAssertEqual(last?.1["status"], .string("failed"))
+        XCTAssertEqual(last?.1["reason"], .string("move_failed"))
+    }
+
+    func testArchiveDoesNothingForANonDuplicateRow() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[0])
+        await store.waitForArchive()
+        XCTAssertTrue(runner.calls(starting: "archive").isEmpty)
+        XCTAssertEqual(store.archiveState, .idle)
+    }
+
+    func testArchiveSecondCallWhileArchivingDoesNothingAndSelectingDoesNotCancel() async {
+        let gate = ArchiveGate()
+        routeArchive { [self] _ in await gate.wait(); return archiveOk() }
+        let store = await openedStore()
+        let dup = store.related[1]
+        store.archiveDuplicate(dup)
+        XCTAssertTrue(store.isArchiving)
+        store.archiveDuplicate(dup)
+        store.openRelated(store.related[0]); await store.waitForSelection()
+        XCTAssertTrue(store.isArchiving)
+        gate.open()
+        await store.waitForArchive()
+        XCTAssertEqual(runner.calls(starting: "archive").count, 1)
+        XCTAssertEqual(store.archiveState, .idle)  // the person moved on; the sentence is not shown under another note
+    }
+
+    func testArchiveTimeoutRefreshesListAndRelated() async {
+        routeArchive { _ in throw LibraryError.timedOut }
+        let store = await openedStore()
+        let lists = runner.calls(starting: "list").count
+        let related = runner.calls(starting: "related").count
+        store.archiveDuplicate(store.related[1])
+        await store.waitForArchive(); await store.waitForListing(); await store.waitForSelection()
+        XCTAssertEqual(store.archiveState, .failed(LibraryText.archiveFailed(reason: "timed_out")))
+        XCTAssertTrue(LibraryText.archiveFailed(reason: "timed_out").contains("took too long"))
+        XCTAssertNotEqual(LibraryText.archiveFailed(reason: "timed_out"), LibraryText.archiveFailed(reason: "other"))
+        XCTAssertGreaterThan(runner.calls(starting: "list").count, lists)
+        XCTAssertGreaterThan(runner.calls(starting: "related").count, related)
+    }
+
+    func testArchiveSentenceNeverLandsUnderAnotherNote() async {
+        let gate = ArchiveGate()
+        routeArchive { [self] _ in await gate.wait(); return archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[1])
+        store.openRelated(store.related[0]); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/second.md")
+        gate.open()
+        await store.waitForArchive()
+        XCTAssertEqual(store.archiveState, .idle)
+    }
+
+    func testArchiveSucceedingWhileTheDuplicateIsOpenReturnsToTheKeptNote() async {
+        let gate = ArchiveGate()
+        routeArchive { [self] _ in await gate.wait(); return archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[1])
+        store.openRelated(store.related[1]); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/again.md")
+        gate.open()
+        await store.waitForArchive(); await store.waitForSelection()
+        XCTAssertEqual(store.selectedPath, "/kb/notes/agents.md")
+        XCTAssertFalse(store.canGoBack)
+    }
+
+    func testArchiveDeclinedTracksOnlyTheStatus() async {
+        let store = makeStore()
+        store.archiveDeclined()
+        let e = events.all.filter { $0.0 == "library_duplicate_archived" }
+        XCTAssertEqual(e.count, 1)
+        XCTAssertEqual(e[0].1["status"], .string("declined"))
+    }
+
+    func testArchiveEventsNeverCarryAPathOrATitle() async {
+        routeArchive { [self] _ in archiveOk() }
+        let store = await openedStore()
+        store.archiveDuplicate(store.related[1]); await store.waitForArchive()
+        store.archiveDeclined()
+        for e in events.all where e.0 == "library_duplicate_archived" {
+            for (_, v) in e.1 {
+                if case .string(let s) = v {
+                    XCTAssertFalse(s.contains("/")); XCTAssertFalse(s.contains("Agents"))
+                }
+            }
+        }
+        XCTAssertTrue(LibraryText.archiveConfirmTitle("T").contains("T"))
+    }
+}
+
+private actor ArchiveGate {
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async { if opened { return }; await withCheckedContinuation { waiters.append($0) } }
+    nonisolated func open() { Task { await release() } }
+    private func release() { opened = true; waiters.forEach { $0.resume() }; waiters = [] }
+}
+
+private extension RelatedRow {
+    static func testRow(path: String, duplicate: Bool = false) -> RelatedRow {
+        let json = #"{"title":"T","path":"\#(path)","duplicate":\#(duplicate)}"#
+        return try! JSONDecoder().decode(RelatedRow.self, from: Data(json.utf8))
+    }
 }

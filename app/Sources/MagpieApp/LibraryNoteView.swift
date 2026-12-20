@@ -4,6 +4,7 @@ import SwiftUI
 
 struct LibraryNoteView: View {
     @ObservedObject var library: LibraryStore
+    @State private var pendingArchive: RelatedRow?
     @State private var enlarged: EnlargedFrame?
     /// The frames are folded away under a chevron at the bottom of the note, and fold again per note.
     @State private var framesOpen = false
@@ -66,6 +67,17 @@ struct LibraryNoteView: View {
             }
         }
         .background(Signal.canvas)
+        .onChange(of: library.selectedPath) { _, _ in pendingArchive = nil }
+        .confirmationDialog(
+            LibraryText.archiveConfirmTitle(pendingArchive?.displayTitle ?? ""),
+            isPresented: Binding(get: { pendingArchive != nil }, set: { if !$0 { pendingArchive = nil } }),
+            presenting: pendingArchive
+        ) { row in
+            Button(LibraryText.archiveConfirmAction) { library.archiveDuplicate(row) }
+            Button("Cancel", role: .cancel) { library.archiveDeclined() }
+        } message: { _ in
+            Text(LibraryText.archiveConfirmMessage)
+        }
         .navigationTitle(library.documentTitle.isEmpty ? "Note" : library.documentTitle)
         .onChange(of: library.selectedPath) { _, _ in enlarged = nil }
         .sheet(item: $enlarged) { item in
@@ -192,37 +204,57 @@ struct LibraryNoteView: View {
     @ViewBuilder private var relatedSection: some View {
         Rectangle().fill(Signal.line).frame(height: 1).padding(.vertical, 6)
         Text("Related notes").font(Signal.prose(15, weight: .semibold)).foregroundStyle(Signal.text)
+        archiveStatus
         if let message = library.relatedMessage {
             Text(message).font(Signal.prose(13)).foregroundStyle(Signal.muted)
         } else if library.related.isEmpty {
             ProgressView().controlSize(.small)
         } else {
             ForEach(library.related) { row in
-                Button { library.openRelated(row) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(row.displayTitle).font(Signal.prose(13, weight: .semibold)).foregroundStyle(Signal.text)
-                            if row.duplicate {
-                                Text("Possible duplicate")
-                                    .font(Signal.prose(10, weight: .semibold))
-                                    .foregroundStyle(Signal.attention)
-                                    .padding(.horizontal, 6).padding(.vertical, 1)
-                                    .background(Capsule().fill(Signal.attention.opacity(0.14)))
-                                    .overlay(Capsule().strokeBorder(Signal.attention.opacity(0.35), lineWidth: 1))
+                HStack(alignment: .top) {
+                    Button { library.openRelated(row) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(row.displayTitle).font(Signal.prose(13, weight: .semibold)).foregroundStyle(Signal.text)
+                                if row.duplicate {
+                                    Text("Possible duplicate")
+                                        .font(Signal.prose(10, weight: .semibold))
+                                        .foregroundStyle(Signal.attention)
+                                        .padding(.horizontal, 6).padding(.vertical, 1)
+                                        .background(Capsule().fill(Signal.attention.opacity(0.14)))
+                                        .overlay(Capsule().strokeBorder(Signal.attention.opacity(0.35), lineWidth: 1))
+                                }
+                            }
+                            if !row.shared.isEmpty {
+                                Text(row.shared.joined(separator: ", ")).font(Signal.prose(11)).foregroundStyle(Signal.muted)
                             }
                         }
-                        if !row.shared.isEmpty {
-                            Text(row.shared.joined(separator: ", ")).font(Signal.prose(11)).foregroundStyle(Signal.muted)
-                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Signal.Space.sm)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Signal.Space.sm)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .quietHover()
+                    if row.duplicate {
+                        Button(LibraryText.archiveButton) { pendingArchive = row }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                            .disabled(library.isArchiving)
+                    }
                 }
-                .buttonStyle(.plain)
-                .quietHover()
             }
+        }
+    }
+
+    @ViewBuilder private var archiveStatus: some View {
+        switch library.archiveState {
+        case .idle:
+            EmptyView()
+        case .archiving:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("archiving…").font(Signal.prose(13)).foregroundStyle(Signal.muted) }
+        case .archived(let sentence), .failed(let sentence):
+            Text(sentence).font(Signal.prose(13)).foregroundStyle(Signal.muted)
         }
     }
 }

@@ -1,5 +1,5 @@
 """The one command: ingest | doctor | settings | kb | reindex | search | related | list | facets | ask |
-digest | open | terminal | enqueue."""
+digest | archive | open | terminal | enqueue."""
 from __future__ import annotations
 
 import argparse
@@ -41,7 +41,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser(stdout, stderr):
     p = _Parser(prog="magpie", description="Magpie: file a link into the knowledge base.")
     p._stderr = stderr
-    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,kb,reindex,search,related,list,facets,ask,digest,open,terminal,enqueue}")
+    sub = p.add_subparsers(dest="command", metavar="{ingest,doctor,settings,kb,reindex,search,related,list,facets,ask,digest,archive,open,terminal,enqueue}")
 
     ing = sub.add_parser("ingest", help="read a link or video file and file it")
     ing.add_argument("source")
@@ -145,6 +145,12 @@ def build_parser(stdout, stderr):
     dig.add_argument("--save", action="store_true", help="keep the digest as a page in answers/")
     dig.add_argument("--json", action="store_true", help="one JSON object on stdout")
 
+    arc = sub.add_parser("archive", help="move a note and its files into the knowledge base's archive folder (never deletes)")
+    arc.add_argument("note", help="a note's path, or its file name under notes/")
+    arc.add_argument("--keep", default=None, help="the duplicate that stays (a path or file name)")
+    arc.add_argument("--kb", default=None, help="knowledge-base folder")
+    arc.add_argument("--json", action="store_true")
+
     opn = sub.add_parser("open", help="open the knowledge base folder in Finder")
     opn.add_argument("--kb", default=None, help="knowledge-base folder")
 
@@ -159,11 +165,11 @@ def build_parser(stdout, stderr):
     enq.add_argument("--base", default=None, metavar="NAME_OR_ID",
                      help="the knowledge base the link goes into (default: the current one when the app takes it)")
 
-    for sp in [ing, rei, sea, rel, lst, fac, ask, dig, opn, ter]:
+    for sp in [ing, rei, sea, rel, lst, fac, ask, dig, arc, opn, ter]:
         sp.add_argument("--base", default=None, metavar="NAME_OR_ID",
                         help="the knowledge base to use, by id or name (default: the current one)")
     for sp in [ing, doc, st, get, setp, kbp, kb_list, kb_add, kb_ren, kb_edit, kb_rm, kb_use,
-               rei, sea, rel, lst, fac, ask, dig, opn, ter, enq]:
+               rei, sea, rel, lst, fac, ask, dig, arc, opn, ter, enq]:
         sp._stderr = stderr
     return p
 
@@ -474,6 +480,53 @@ def _cmd_related(args, stdout, stderr) -> int:
         if not rows:
             stderr.write("No related notes.\n")
     return 0 if rows else 1
+
+
+def _note_arg(kb, value):
+    """A note's path, or its file name under notes/, as an absolute path (it may not exist)."""
+    from pathlib import Path
+    given = Path(value).expanduser()
+    if given.is_file():
+        return given.resolve()
+    note = (kb / "notes" / Path(value).name)
+    if not note.is_file() and not note.name.endswith(".md"):
+        note = kb / "notes" / (Path(value).name + ".md")
+    return note.resolve()
+
+
+def _cmd_archive(args, stdout, stderr) -> int:
+    from pathlib import Path
+    from magpie import archive as archive_mod
+    kb = Path(_kb_arg(args))
+    note = _note_arg(kb, args.note)
+    keep = _note_arg(kb, args.keep) if args.keep else None
+    res = archive_mod.archive_note(kb, note, keep)
+    reindexed = False
+    warnings = list(res.warnings)
+    if res.status == "archived":
+        try:
+            kb_index.rebuild_tracked(kb, "archive")
+            reindexed = True
+        except (kb_index.KbLockTimeout, OSError, ValueError):
+            warnings.append("reindex_failed")
+    track("kb_note_archived", {
+        "outcome": res.status, "reason": res.reason, "items_count": len(res.moved),
+        "had_frames": any(n.endswith("-frames") for n in res.moved), "reindexed": reindexed})
+    if res.status == "archived":
+        if args.json:
+            stdout.write(json.dumps({"archived": str(res.folder.resolve()), "note": str(note),
+                                     "kept": str(keep) if keep else None, "moved": res.moved,
+                                     "reindexed": reindexed, "warnings": warnings}, ensure_ascii=False) + "\n")
+        else:
+            stdout.write("Archived %d items to %s\n" % (len(res.moved), res.folder))
+        for w in warnings:
+            stderr.write("warning: %s\n" % w)
+        return 0
+    if args.json:
+        stdout.write(json.dumps({"error": res.reason, "folder": str(res.folder.resolve()) if res.folder else None,
+                                 "moved": res.moved, "left": res.left}, ensure_ascii=False) + "\n")
+    stderr.write("error: %s\n" % res.reason)
+    return 2 if res.status == "refused" else 1
 
 
 def _meta_row(kb, m):
@@ -806,6 +859,8 @@ def _dispatch(args, stdout, stderr) -> int:
             return _cmd_ask(args, stdout, stderr)
         if args.command == "digest":
             return _cmd_digest(args, stdout, stderr)
+        if args.command == "archive":
+            return _cmd_archive(args, stdout, stderr)
         if args.command == "open":
             return _cmd_open(args, stdout, stderr)
         if args.command == "terminal":

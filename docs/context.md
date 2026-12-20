@@ -280,6 +280,13 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   scheme, so a link sent while the app is closed is kept, and the caller never writes Magpie's
   files itself. Contract: `docs/pipeline-contract.md`, "Inbox (links from outside)".
 
+- Archive (plan `library-archive-duplicate-note`, 2026-12-19): `magpie.archive` moves one note and its family
+  (`kb.note_family`: transcript, source page, any `<stem>.<x>` sidecar, the `-frames` folder) into
+  `<kb>/archive/<stem>/`, a per-note folder so the relative links keep working. `os.rename` only, never a copy or a
+  delete; a failed move is put back; the manifest `.magpie-archive.json` is written last. Every reader reads flat
+  `notes/*.md`, so the archive is excluded from list, search, related and ask without a filter (`ask._allowed`
+  also refuses `archive`). `magpie archive` reindexes afterwards; the Library's duplicate row asks first.
+
 The contract is `docs/pipeline-contract.md`.
 
 Decisions, all 2026-12-19:

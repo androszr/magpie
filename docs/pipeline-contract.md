@@ -414,6 +414,7 @@ are its own topics.
 <kb_dir>/
   notes/<YYYY-MM-DD>-<slug>.md
   topics/
+  archive/<stem>/      (notes put away by `magpie archive`; never read as part of the library)
 ```
 
 The folder is created only when a note is filed. `index.md` and
@@ -531,6 +532,27 @@ note after its topics block. Same marker rules as step 04. When the index
 cannot be used these are left untouched and the result carries the warning
 `search_index_not_updated`. `magpie doctor` gains the recommended check
 `sqlite-fts5` (warn only, exit stays 0).
+
+## Archive a note
+
+`magpie archive NOTE [--keep NOTE] [--kb DIR] [--json]` puts one note away. `NOTE` is a path or a file
+name under `notes/`. The note and every file filed with it move, whole, into their own folder
+`<kb_dir>/archive/<stem>/`. The family is `<stem>.md`, every `<stem>.<x>` that is not another note
+(`.transcript.md`, `.source.md`, any future sidecar) and the `<stem>-frames/` folder; a neighbour such as
+`<stem>-2.md` is never taken. If `archive/<stem>/` exists, `archive/<stem>-2/` (up to `-99`) is used and
+the existing folder is not touched. Moves are `os.rename` under the knowledge-base lock with SIGTERM and
+SIGINT blocked; a failed move puts everything back. It never deletes, never copies, never overwrites.
+The kept note (`--keep`) is not touched. The last file written is `.magpie-archive.json`:
+`{"schema": 1, "archived_at", "from": "notes", "kept": "notes/<name>.md" | null, "items": [names]}`;
+readers ignore unknown keys and tolerate missing ones. After a successful move the pages and the search
+index are rebuilt (`kb_reindexed` with `trigger: archive`).
+
+`--json` writes one line. Success: `{"archived": "<abs folder>", "note": "<abs path>", "kept": "<abs>"|null,
+"moved": [names], "reindexed": bool, "warnings": []}` (warnings: `manifest_not_written`,
+`reindex_failed`; a failed rebuild leaves exit 0, `magpie reindex` finishes the job). Failure:
+`{"error": reason, "folder": "<abs>"|null, "moved": [], "left": []}`. Exit `0` archived; `1` `kb_busy`,
+`move_failed` (everything put back) or `partly_moved` (every file is in exactly one of the two places,
+`moved` and `left` say which); `2` `no_such_note`, `not_a_note`, `same_note`.
 
 ## Ask and digest (step 13)
 

@@ -27,6 +27,22 @@ public enum LibraryText {
     public static let listFailed = "The library could not be read. Try again."
     public static let tooLong = "That question is too long. Keep it under 2,000 characters."
 
+    public static let archiveButton = "Keep this one, archive the other"
+    public static let archiveConfirmAction = "Archive the other note"
+    public static let archiveConfirmMessage = "This note, its transcript, its pictures and its saved page move to the archive folder in your knowledge base. Nothing is deleted. The note you are reading stays as it is."
+    public static func archiveConfirmTitle(_ title: String) -> String { "Archive \"\(title)\"?" }
+    public static func archived(_ title: String) -> String { "\"\(title)\" is in the archive folder." }
+    public static func archiveFailed(reason: String?) -> String {
+        switch reason ?? "" {
+        case "kb_busy": return "Magpie is busy filing a note. Try again in a moment."
+        case "move_failed": return "Nothing was moved: a file could not be moved, so everything was put back."
+        case "partly_moved": return "Some files were moved and some could not be put back. Nothing is lost: open the archive folder to see which."
+        case "pipeline_missing": return pipelineMissing
+        case "timed_out": return "Magpie took too long to answer. The list has been refreshed: if the other note is gone from it, it is in the archive folder."
+        default: return "The note could not be archived."
+        }
+    }
+
     public static func askFailure(reason: String?, notCovered: [String]) -> String {
         switch reason ?? "" {
         case "nothing_retrieved":
@@ -39,6 +55,13 @@ public enum LibraryText {
             return "Something went wrong. Try again."
         }
     }
+}
+
+public enum ArchiveState: Equatable {
+    case idle
+    case archiving(String)   // the row's path while it runs
+    case archived(String)    // the sentence shown
+    case failed(String)      // the sentence shown
 }
 
 /// The Library window's seam: everything it shows and does, with no AppKit. Every effect goes
@@ -69,6 +92,8 @@ public final class LibraryStore: ObservableObject {
     @Published public private(set) var transcriptPath: String?
     @Published public private(set) var searchFocusRequested = false
 
+    @Published public private(set) var archiveState: ArchiveState = .idle
+
     @Published public var question = ""
     @Published public var saveAnswer = false
     @Published public private(set) var askState: AskState = .idle
@@ -96,6 +121,7 @@ public final class LibraryStore: ObservableObject {
     private var selectionGeneration = 0
     private var selectionTask: Task<Void, Never>?
     private var facetsTask: Task<Void, Never>?
+    private var archiveTask: Task<Void, Never>?
     private var askGeneration = 0
     private var askTask: Task<Void, Never>?
     private var opened = false
@@ -199,7 +225,7 @@ public final class LibraryStore: ObservableObject {
 
     /// Cancels every running command, with its helpers. Used when the app quits.
     public func shutdown() {
-        listingTask?.cancel(); selectionTask?.cancel(); facetsTask?.cancel(); askTask?.cancel()
+        listingTask?.cancel(); selectionTask?.cancel(); facetsTask?.cancel(); askTask?.cancel(); archiveTask?.cancel()
         runner.terminateAllForQuit()
     }
 
@@ -270,6 +296,7 @@ public final class LibraryStore: ObservableObject {
     public func waitForSelection() async { await selectionTask?.value }
     public func waitForFacets() async { await facetsTask?.value }
     public func waitForAsk() async { await askTask?.value }
+    public func waitForArchive() async { await archiveTask?.value }
 
     private func performListing(_ generation: Int) async {
         guard directoryExists(kbDir) else {
@@ -430,6 +457,7 @@ public final class LibraryStore: ObservableObject {
         }
         canGoBack = !history.isEmpty
         selectedPath = path
+        if !isArchiving { archiveState = .idle }
         related = []; relatedMessage = nil
         documentBlocks = []; documentMessage = nil; sourceLink = nil; transcriptPath = nil; header = nil
         documentTitle = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
@@ -488,6 +516,71 @@ public final class LibraryStore: ObservableObject {
         if front["youtube_id"] != nil { return "video" }
         if front["source"] != nil { return "article" }
         return "other"
+    }
+
+    // MARK: archiving a duplicate
+
+    public var isArchiving: Bool { if case .archiving = archiveState { return true } else { return false } }
+
+    /// "Keep this one, archive the other": the open note stays, the duplicate row's note moves to the archive.
+    /// Selecting, opening or closing the window does not cancel it; only quitting does.
+    public func archiveDuplicate(_ row: RelatedRow) {
+        guard row.duplicate, let kept = selectedPath, row.path != kept, !isArchiving else { return }
+        archiveState = .archiving(row.path)
+        let arguments = LibraryArguments.archive(path: row.path, keep: kept, base: baseId)
+        archiveTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let out = try await self.runner.run(arguments)
+                guard let reply = LibraryJSON.decode(ArchiveResponse.self, from: out.stdout) else {
+                    return self.archiveEnded(row, kept: kept, error: "unknown")
+                }
+                if out.exitCode == 0, reply.archived != nil, reply.error == nil {
+                    self.archiveSucceeded(row, kept: kept)
+                } else {
+                    self.archiveEnded(row, kept: kept, error: reply.error ?? "unknown")
+                }
+            } catch is CancellationError {
+                self.archiveState = .idle
+            } catch LibraryError.pipelineMissing {
+                self.archiveEnded(row, kept: kept, error: "pipeline_missing")
+            } catch LibraryError.timedOut {
+                self.archiveEnded(row, kept: kept, error: "timed_out")
+            } catch {
+                self.archiveEnded(row, kept: kept, error: "unknown")
+            }
+        }
+    }
+
+    public func archiveDeclined() {
+        track("library_duplicate_archived", ["status": "declined", "reason": "none"])
+    }
+
+    private func archiveSucceeded(_ row: RelatedRow, kept: String) {
+        related.removeAll { $0.path == row.path }
+        history.removeAll { $0 == row.path }
+        canGoBack = !history.isEmpty
+        // The person opened the duplicate while it moved: go back to the note they kept.
+        if selectedPath == row.path {
+            if history.last == kept { history.removeLast() }
+            canGoBack = !history.isEmpty
+            open(path: kept, via: "back", push: false)
+        }
+        archiveState = selectedPath == kept ? .archived(LibraryText.archived(row.displayTitle)) : .idle
+        track("library_duplicate_archived", ["status": "archived", "reason": "none"])
+        reload()
+        if selectedPath == kept { loadRelated(path: kept) }
+    }
+
+    private func archiveEnded(_ row: RelatedRow, kept: String, error: String) {
+        let known = ["kb_busy", "move_failed", "partly_moved", "no_such_note", "not_a_note", "same_note", "pipeline_missing", "timed_out"]
+        let reason = known.contains(error) ? error : "unknown"
+        archiveState = selectedPath == kept ? .failed(LibraryText.archiveFailed(reason: reason)) : .idle
+        track("library_duplicate_archived", ["status": "failed", "reason": .string(reason)])
+        if reason == "partly_moved" || reason == "timed_out" {
+            reload()
+            if selectedPath == kept { loadRelated(path: kept) }
+        }
     }
 
     // MARK: links

@@ -108,6 +108,7 @@ The knowledge base is `{kb}`.
 - `notes/<date>-<slug>.transcript.md`: a video's full transcript, beside its note.
 - `notes/<date>-<slug>.source.md`: an article's full extracted text, beside its note.
 - `notes/<date>-<slug>-frames/`: every frame cut from the video, full size.
+- `archive/<stem>/`: notes the person set aside as duplicates, with their files. Not part of the library; never cite them.
 - `baseline.md`: "where we are today", the page written from the team film.
 
 ## How to answer
