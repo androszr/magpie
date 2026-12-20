@@ -37,3 +37,7 @@ xcuserdata/
 *.xcuserstate
 *.ipa
 *.dSYM.zip
+.next/
+out/
+.vercel
+coverage/

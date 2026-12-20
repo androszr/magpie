@@ -142,4 +142,16 @@ final class LibraryModelsTests: XCTestCase {
         XCTAssertEqual(r.paragraphs[0].text, "a <b> &amp; c")
         XCTAssertEqual(r.notCovered, ["P&L"])
     }
+
+    func testArchiveResponseDecodesBothShapesAndGarbage() throws {
+        let ok = #"{"archived":"/kb/archive/a","note":"/kb/notes/a.md","kept":"/kb/notes/b.md","moved":["a.md"],"reindexed":true,"warnings":["x"],"extra":1}"#
+        let a = try XCTUnwrap(LibraryJSON.decode(ArchiveResponse.self, from: Data(ok.utf8)))
+        XCTAssertEqual(a.archived, "/kb/archive/a"); XCTAssertEqual(a.moved, ["a.md"]); XCTAssertTrue(a.reindexed)
+        let bad = #"{"error":"move_failed","folder":null,"moved":[],"left":["a.md"]}"#
+        let b = try XCTUnwrap(LibraryJSON.decode(ArchiveResponse.self, from: Data(bad.utf8)))
+        XCTAssertEqual(b.error, "move_failed"); XCTAssertEqual(b.left, ["a.md"]); XCTAssertNil(b.archived)
+        XCTAssertNotNil(LibraryJSON.decode(ArchiveResponse.self, from: Data("{}".utf8)))
+        let wrong = try XCTUnwrap(LibraryJSON.decode(ArchiveResponse.self, from: Data(#"{"archived":5,"moved":"x","reindexed":"y","error":[1]}"#.utf8)))
+        XCTAssertNil(wrong.archived); XCTAssertEqual(wrong.moved, []); XCTAssertFalse(wrong.reindexed)
+    }
 }

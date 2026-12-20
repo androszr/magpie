@@ -242,6 +242,25 @@ public struct RelatedResponse: Decodable, Equatable {
     }
 }
 
+/// What `magpie archive --json` printed: the success shape or the failure shape; both decode tolerantly.
+public struct ArchiveResponse: Decodable, Equatable {
+    public var archived: String?
+    public var note: String?
+    public var kept: String?
+    public var moved: [String] = []
+    public var reindexed = false
+    public var warnings: [String] = []
+    public var error: String?
+    public var left: [String] = []
+    enum CodingKeys: String, CodingKey { case archived, note, kept, moved, reindexed, warnings, error, left }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        archived = c.optionalLenient(.archived); note = c.optionalLenient(.note); kept = c.optionalLenient(.kept)
+        moved = c.lenient(.moved, []); reindexed = c.lenient(.reindexed, false); warnings = c.lenient(.warnings, [])
+        error = c.optionalLenient(.error); left = c.lenient(.left, [])
+    }
+}
+
 /// `magpie ask` writes `&`, `<` and `>` as entities; the window draws plain text, so undo that
 /// (`&amp;` last, so `&amp;lt;` stays the text `&lt;`).
 public func unescapeAnswerText(_ s: String) -> String {

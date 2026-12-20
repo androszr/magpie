@@ -16,7 +16,7 @@ public struct CommandOutput: Equatable {
     }
 }
 
-/// Runs the pipeline's own short commands (`settings`, `doctor`) and waits for them.
+/// Runs the pipeline's own short commands (`settings`, `kb`, `doctor`) and waits for them.
 /// Call it off the main actor.
 public struct PipelineCommand {
     public var run: (_ arguments: [String], _ timeout: TimeInterval) -> CommandOutput
@@ -88,10 +88,48 @@ public struct PipelineCommand {
     public func setSetting(arguments: [String]) -> String? {
         let r = run(arguments, 15)
         if r.status == 0 { return nil }
+        return Self.errorLine(r, fallback: "Magpie could not save that setting.")
+    }
+
+    /// The last stderr line without its `error: ` prefix, or `fallback`.
+    static func errorLine(_ r: CommandOutput, fallback: String) -> String {
         let line = r.stderr.split(separator: "\n").last.map(String.init) ?? ""
         let cleaned = line.hasPrefix("error: ") ? String(line.dropFirst(7)) : line
-        return cleaned.isEmpty ? "Magpie could not save that setting." : cleaned
+        return cleaned.isEmpty ? fallback : cleaned
     }
+
+    // MARK: knowledge bases
+
+    /// Every knowledge base and the current one; a failed command is AI Corporate at `kbDir` alone.
+    public func loadBases(kbDir: String = MagpieSettings.defaultKbDir) -> KnowledgeBaseList {
+        let r = run(KnowledgeBaseArguments.list, 15)
+        guard r.status == 0 else { return .fallback(kbDir: kbDir) }
+        return KnowledgeBaseList.decode(Data(r.stdout.utf8), kbDir: kbDir)
+    }
+
+    /// Each returns the pipeline's one-line error, or nil when the change was saved.
+    public func changeBases(arguments: [String]) -> String? {
+        let r = run(arguments, 15)
+        if r.status == 0 { return nil }
+        if r.timedOut { return "Magpie did not answer in time." }
+        return Self.errorLine(r, fallback: "Magpie could not change the knowledge bases.")
+    }
+
+    public func useBase(id: String) -> String? { changeBases(arguments: KnowledgeBaseArguments.use(id: id)) }
+
+    public func addBase(name: String, path: String?, about: String, topics: [String]) -> String? {
+        changeBases(arguments: KnowledgeBaseArguments.add(name: name, path: path, about: about, topics: topics))
+    }
+
+    public func renameBase(id: String, name: String) -> String? {
+        changeBases(arguments: KnowledgeBaseArguments.rename(id: id, name: name))
+    }
+
+    public func editBase(id: String, about: String?, topics: [String]?, path: String?) -> String? {
+        changeBases(arguments: KnowledgeBaseArguments.edit(id: id, about: about, topics: topics, path: path))
+    }
+
+    public func removeBase(id: String) -> String? { changeBases(arguments: KnowledgeBaseArguments.remove(id: id)) }
 
     /// Opens Terminal on a Claude session that can read the knowledge base (`magpie terminal`).
     /// Returns the pipeline's one-line error, or nil when Terminal was opened.

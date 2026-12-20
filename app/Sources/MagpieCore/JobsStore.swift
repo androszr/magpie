@@ -19,6 +19,8 @@ public final class JobsStore: ObservableObject {
     /// The row to flash when the same link is pasted twice.
     @Published public private(set) var highlightedJobID: UUID?
     @Published public private(set) var settings = MagpieSettings()
+    /// Every knowledge base and the current one, from `magpie kb list --json`.
+    @Published public private(set) var bases = KnowledgeBaseList.fallback()
     @Published public var draft: String = ""
     @Published public private(set) var prefilled = false
 
@@ -63,6 +65,17 @@ public final class JobsStore: ObservableObject {
         queue.openWhenDone = new.openWhenDone
         run(queue.setMaxParallel(new.maxParallel, now: now()))
         sync()
+    }
+
+    /// A fresh `magpie kb list --json` answer: the panel's picker and the next queued job follow it.
+    public func applyBases(_ new: KnowledgeBaseList) {
+        bases = new
+    }
+
+    /// The knowledge-base name a job row shows, only when more than one base is listed.
+    public func baseCaption(for job: Job) -> String? {
+        guard bases.count > 1 else { return nil }
+        return bases.name(for: job.kbId)
     }
 
     public var runningCount: Int { jobs.filter { $0.state == .running }.count }
@@ -127,13 +140,17 @@ public final class JobsStore: ObservableObject {
         guard let kind = InputClassifier.classify(draft, fileExists: fileExists) else { return }
         let input = InputClassifier.normalize(draft)
         let depth = queue.activeCount + 1
-        let outcome = queue.enqueue(input: input, kind: kind, now: now())
+        let base = bases.currentBase
+        // Before a real `kb list` answer the current base is unknown: name none, so the
+        // pipeline files into whatever is current when the job runs.
+        let outcome = queue.enqueue(input: input, kind: kind, kbId: bases.loaded ? base.id : nil, now: now())
         draft = ""
         let guess = kind == .file ? "file" : (Self.looksLikeVideo(input) ? "video" : "article")
         Analytics.track("job_queued", [
             "kind_guess": .string(guess),
             "queue_depth": .int(outcome.duplicate ? queue.activeCount : depth),
             "duplicate": .bool(outcome.duplicate),
+            "base_builtin": .bool(bases.loaded ? base.builtin : true),
         ])
         if outcome.duplicate {
             highlightedJobID = outcome.duplicateOf
@@ -146,6 +163,48 @@ public final class JobsStore: ObservableObject {
         run(outcome.effects)
         sync()
         history.save(jobs)
+    }
+
+    /// A link from outside the popover (the inbox, `magpie enqueue`): the same checks, queue,
+    /// duplicate rule, analytics and effects as `ingest()`, but links only (a file path from
+    /// another process is refused) and the draft, prefill and highlight are left alone.
+    /// True when the link is in the queue (newly or already, as a duplicate); false when refused.
+    @discardableResult
+    public func enqueueExternal(_ text: String, source: String, kbId: String? = nil) -> Bool {
+        let sourceLabel = Self.analyticsSource(source)
+        guard InputClassifier.classify(text, fileExists: { _ in false }) == .link else {
+            Analytics.track("inbox_link_received", ["outcome": "refused", "source": .string(sourceLabel)])
+            return false
+        }
+        let input = InputClassifier.normalize(text)
+        let depth = queue.activeCount + 1
+        // The base the sender named, else the one current as the link arrives (once known),
+        // else none: the pipeline's current base when the job runs.
+        let base = bases.currentBase
+        let stamped = kbId ?? (bases.loaded ? base.id : nil)
+        let outcome = queue.enqueue(input: input, kind: .link, kbId: stamped, now: now())
+        Analytics.track("job_queued", [
+            "kind_guess": .string(Self.looksLikeVideo(input) ? "video" : "article"),
+            "queue_depth": .int(outcome.duplicate ? queue.activeCount : depth),
+            "duplicate": .bool(outcome.duplicate),
+            "base_builtin": .bool(stamped == nil || stamped == KnowledgeBase.builtinID),
+        ])
+        Analytics.track("inbox_link_received", [
+            "outcome": .string(outcome.duplicate ? "duplicate" : "queued"),
+            "source": .string(sourceLabel),
+        ])
+        if outcome.duplicate { return true }
+        run(outcome.effects)
+        sync()
+        history.save(jobs)
+        return true
+    }
+
+    /// The sender's name for analytics only when it has the inbox's own shape, else "other".
+    nonisolated static func analyticsSource(_ source: String) -> String {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-")
+        guard (1...32).contains(source.count), source.allSatisfy({ allowed.contains($0) }) else { return "other" }
+        return source
     }
 
     private static func looksLikeVideo(_ input: String) -> Bool {
@@ -188,10 +247,12 @@ public final class JobsStore: ObservableObject {
         Analytics.track("note_opened", ["trigger": .string(trigger)])
     }
 
-    /// "Open knowledge base": shows the folder in Finder when it exists. False means there is none yet.
+    /// "Open knowledge base": shows the current knowledge base's folder in Finder when it exists.
+    /// False means there is none yet.
     @discardableResult
     public func openKnowledgeBase() -> Bool {
-        let path = settings.kbURL.path
+        let base = bases.currentBase
+        let path = base.builtin ? settings.kbURL.path : base.url.path
         let existed = fileExists(path)
         Analytics.track("kb_folder_opened", ["existed": .bool(existed)])
         if existed { opener.open(path: path) }
@@ -237,6 +298,7 @@ public final class JobsStore: ObservableObject {
         do {
             handles[id] = try launcher.launch(
                 input: job.input,
+                base: job.kbId,
                 onEvent: { [weak self] event in onMain { self?.handle(event, for: id) } },
                 onExit: { [weak self] code, signal, _ in onMain { self?.exited(code, signal, for: id) } }
             )

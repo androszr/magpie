@@ -27,6 +27,36 @@ final class NoteDocumentTests: XCTestCase {
         ])
     }
 
+    func testSplitFramesLiftsOnlyTheEveryFrameSection() {
+        let blocks = NoteDocument.parse("## Summary\nHi\n## Every frame\n- **[00:03]** ![00:03](t/f1.jpg)\n## Topics\nA")
+        let split = NoteDocument.splitFrames(blocks)
+        XCTAssertEqual(split.body, [
+            .heading(level: 2, inlines: [text("Summary")]), .paragraph(inlines: [text("Hi")]),
+            .heading(level: 2, inlines: [text("Topics")]), .paragraph(inlines: [text("A")]),
+        ])
+        XCTAssertEqual(split.frames, [.bullet(inlines: [.bold("[00:03]")]), .image(alt: "00:03", target: "t/f1.jpg")])
+    }
+
+    func testSplitFrameIndicesKeepPositionsInTheWholeNote() {
+        let blocks = NoteDocument.parse("## Summary\nHi\n## Every frame\n![a](t/a.jpg)\n![b](t/b.jpg)\n## Topics\nA")
+        let split = NoteDocument.splitFrameIndices(blocks)
+        XCTAssertEqual(split.body, [0, 1, 5, 6])
+        XCTAssertEqual(split.frames, [3, 4])
+    }
+
+    func testSplitFramesLeavesAnArticleWhole() {
+        let blocks = NoteDocument.parse("## Summary\nHi\n## Key points\n- One")
+        let split = NoteDocument.splitFrames(blocks)
+        XCTAssertEqual(split.body, blocks)
+        XCTAssertTrue(split.frames.isEmpty)
+    }
+
+    func testSplitFramesAtTheEndRunsToTheLastBlock() {
+        let split = NoteDocument.splitFrames(NoteDocument.parse("## A\n## Every frame\n![x](t/f.jpg)"))
+        XCTAssertEqual(split.body, [.heading(level: 2, inlines: [text("A")])])
+        XCTAssertEqual(split.frames, [.image(alt: "x", target: "t/f.jpg")])
+    }
+
     func testBulletWithAPictureMidLineStaysText() {
         XCTAssertEqual(NoteDocument.parse("- see ![a](b.jpg) here"),
                        [.bullet(inlines: [text("see !"), .link(label: "a", target: "b.jpg"), text(" here")])])
@@ -57,6 +87,23 @@ final class NoteDocumentTests: XCTestCase {
     func testUnbalancedMarkupStaysText() {
         XCTAssertEqual(NoteDocument.parseInlines("a **b and `c [d](e"), [text("a **b and `c [d](e")])
         XCTAssertEqual(NoteDocument.parseInlines("****"), [text("****")])
+    }
+
+    func testBackslashEscapesDrawAsPlainText() {
+        // What magpie/mdsafe.py writes for outside text: no link, no backslash on screen.
+        XCTAssertEqual(NoteDocument.parseInlines(#"see \[x\](http://t.example/p.gif) and Array\<String\>"#),
+                       [text("see [x](http://t.example/p.gif) and Array<String>")])
+        XCTAssertEqual(NoteDocument.parseInlines(#"\`\`\`swift and \*not italic\*"#), [text("```swift and *not italic*")])
+        XCTAssertEqual(NoteDocument.parse(#"- **[00:03]** \[Music\] plays"#),
+                       [.bullet(inlines: [.bold("[00:03]"), text(" [Music] plays")])])
+        XCTAssertEqual(NoteDocument.parse(#"# A \<b\> title"#), [.heading(level: 1, inlines: [text("A <b> title")])])
+        // An escaped label inside Magpie's own link keeps the link and drops the backslashes.
+        XCTAssertEqual(NoteDocument.parseInlines(#"[C\[++\]](../topics/c.md)"#),
+                       [.link(label: "C[++]", target: "../topics/c.md")])
+        // A backslash before a letter, and a lone trailing one, stay as written.
+        XCTAssertEqual(NoteDocument.parseInlines(#"C:\path \"#), [text(#"C:\path \"#)])
+        // Inside a code span the text stays as written.
+        XCTAssertEqual(NoteDocument.parseInlines(#"`a\[b`"#), [.code(#"a\[b"#)])
     }
 
     func testEmptyFile() {
