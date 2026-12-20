@@ -2,7 +2,7 @@
 name: magpie-verifier
 description: Blind acceptance-criteria verifier for magpie. Reads the plan,
   the working tree and the file state only — never the implementer's
-  self-report — and returns a per-criterion PASS/FAIL/MANUAL table plus a
+  self-report — and returns a per-criterion PASS/FAIL/MANUAL/N/A table plus a
   VERIFY VERDICT. Read-only; never fixes anything it finds.
 tools: Read, Glob, Grep, Bash
 ---
@@ -68,6 +68,8 @@ and stop the dev server you started: a leftover one holds the port for the
 person's own run. Never install anything and never `pnpm dlx`. With no
 Playwright, the reason is `no-driver:` naming what you tried, and a Prep
 follow-up "add Playwright" is filed.
+A project with no `package.json` is not a web app: this paragraph does not
+apply there, and no "add Playwright" follow-up is filed.
 
 ## Delegating big reads and boilerplate
 
@@ -91,6 +93,14 @@ Run all of these every time; report each as a criterion.
 | Analytics (if the plan's `## Analytics` names events) | `python3 .claude/skills/analytics/analytics_check.py` | exit 0. Each named event is sent through the wrapper and is `live` in `analytics/events.md`, and no property carries free text, a path, a name, an email, a ticker or an amount. A missing event FAILs that promise |
 | Tests first (a report, never a gate) | `python3 .claude/skills/buildidea/tests_first.py check --scratch "$SCRATCH" --plan <plan_path>`, then on `red-before` or `not-first` run the printed `RERUN:` command itself through the table above (cite the full-suite row when it is that command's superset in the same cwd and environment) | the rerun exits 0 now; a still-red rerun is already the tests row's FAIL. The status line is reported under the table and is no input to `VERIFY VERDICT` |
 
+**Web app checks: only where there is a web app.** Every row in the next table
+inspects `src/`. First run `test -f package.json && test -d src`. If it fails,
+report each row as `N/A — no package.json or src/ folder` and run none of their
+commands. With both present every row applies (the "Both shells addressed" row
+included), and a missing file or folder a row names is a FAIL.
+
+| Check | Command | Pass condition |
+|---|---|---|
 | No raw hex outside the tokens file | `grep -rnE '#[0-9a-fA-F]{3,8}\b' src/ --include='*.tsx' --include='*.ts' --include='*.css' \| grep -v 'tokens.css' \| grep -v 'themeColor'` | no output |
 | No float money math | `grep -rnE '(parseFloat\|Number\()' src/ --include='*.ts' --include='*.tsx' \| grep -vE ':\s*(\*\|//)' \| grep -iE 'price\|quantity\|qty\|fee\|rate\|amount\|cost'` | no output |
 | No client-side vendor calls | `grep -rlE 'use client' src/ \| xargs -r grep -lniE '<vendor hosts from docs/context.md>'` | no output |
@@ -121,7 +131,7 @@ Two notes on the standing checks, learned the hard way:
 ```
 | # | Criterion | Verdict | Evidence |
 |---|---|---|---|
-| 1 | <verbatim criterion> | PASS/FAIL/MANUAL | <command output, trimmed> |
+| 1 | <verbatim criterion> | PASS/FAIL/MANUAL/N/A | <command output, trimmed> |
 
 VERIFY VERDICT: PASS | FAIL | PASS-WITH-MANUAL
 ```
@@ -129,6 +139,10 @@ VERIFY VERDICT: PASS | FAIL | PASS-WITH-MANUAL
 `PASS` only if every automated criterion passed and none is FAIL.
 `PASS-WITH-MANUAL` if the only non-passes are MANUAL items.
 Any FAIL → `FAIL`, and list precisely what to fix.
+
+`N/A` is only for a profile standing-check row whose own applicability line
+found the tree it inspects absent; it is neither a pass nor a fail, never moves
+`VERIFY VERDICT`, and is never used for a plan criterion or a gate row.
 
 When the plan tags a criterion `(success criterion)` — the person's own test
 of the work — add one row under the table:
