@@ -43,6 +43,10 @@ class PreflightProfileTests(unittest.TestCase):
         self.assertFalse((SKILL / "PREFLIGHT-ios.md").exists(),
                          "PREFLIGHT-ios.md came back (a pack sync re-seeded it?)")
         self.assertTrue(PROFILE.exists())
+        profiles = sorted(p.name for p in SKILL.glob("PREFLIGHT-*.md")
+                          if p.name != "PREFLIGHT-CHECKLIST.md")
+        self.assertEqual(profiles, [PROFILE.name],
+                         "the runner reads every profile beside it; another one (a pack seed?) would fire on magpie plans")
 
     def test_each_block_fixture_fires_its_own_check(self):
         for fixture, check in BLOCK_FIXTURES.items():
