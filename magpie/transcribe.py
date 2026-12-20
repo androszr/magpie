@@ -48,14 +48,18 @@ def check_local_model(model_id: str) -> str:
     return model
 
 
-def audio_args(ffmpeg: str, video: str, wav: str) -> List[str]:
-    return [ffmpeg, "-nostdin", "-y", "-v", "error", *media_input.input_guard_args(), "-i", str(video),
+def audio_args(ffmpeg: str, video: str, wav: str, guard: Optional[List[str]] = None) -> List[str]:
+    """guard: the input whitelist; videos by default, `media_input.audio_guard_args()` for a
+    downloaded audio file."""
+    guard = list(guard) if guard is not None else media_input.input_guard_args()
+    return [ffmpeg, "-nostdin", "-y", "-v", "error", *guard, "-i", str(video),
             "-vn", "-ac", "1", "-ar", "16000", str(wav)]
 
 
-def extract_audio(video: str, wav: str, *, ffmpeg: str, runner: Callable = tools.quiet_runner) -> None:
+def extract_audio(video: str, wav: str, *, ffmpeg: str, runner: Callable = tools.quiet_runner,
+                  guard: Optional[List[str]] = None) -> None:
     try:
-        proc = runner(audio_args(ffmpeg, video, wav), timeout=AUDIO_TIMEOUT)
+        proc = runner(audio_args(ffmpeg, video, wav, guard), timeout=AUDIO_TIMEOUT)
     except (OSError, tools.TimeoutExpired):
         raise TranscribeError("transcribe_failed", "audio extraction did not run")
     if proc.returncode != 0 or not os.path.isfile(wav):

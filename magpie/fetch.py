@@ -282,3 +282,141 @@ def fetch_page(url: str, *, timeout: float = 20, max_bytes: int = 5_000_000,
         html, cs = decode(raw.body, _charset_from_header(raw.content_type))
         return Page(current, raw.status, base, cs, html)
     raise FetchError("fetch_failed")
+
+
+# --- a page's own audio file (a podcast episode on an article page) ---------------
+
+MEDIA_MAX_BYTES = 600_000_000   # about ten hours of 128 kbit/s MP3
+MEDIA_TOTAL_SECONDS = 1800
+MEDIA_TYPE_PREFIXES = ("audio/", "video/")
+MEDIA_OCTET_TYPES = ("application/octet-stream", "binary/octet-stream")
+
+
+def is_media_type(ctype: str) -> bool:
+    base = (ctype or "").split(";")[0].strip().lower()
+    return base.startswith(MEDIA_TYPE_PREFIXES) or base in MEDIA_OCTET_TYPES
+
+
+def _open_stream(url: str, timeout: float):
+    opener = urllib.request.build_opener(_NoRedirect)
+    req = urllib.request.Request(url, headers=dict(HEADERS, Accept="audio/*,video/*;q=0.9,*/*;q=0.5"),
+                                 method="GET")
+    try:
+        return opener.open(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        return e
+
+
+def _stream_to(resp, dest: str, max_bytes: int, clock, total: float) -> int:
+    deadline = clock() + total
+    size = 0
+    with open(dest, "wb") as fh:
+        while True:
+            chunk = resp.read(CHUNK)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > max_bytes:
+                raise FetchError("too_large")
+            fh.write(chunk)
+            if clock() > deadline:
+                raise FetchError("fetch_failed")
+    return size
+
+
+def _curl_media(url: str, dest: str, timeout: float, max_bytes: int, total: float,
+                runner) -> Tuple[int, str, Optional[str]]:
+    """One hop through curl straight into dest; the caller follows redirects."""
+    argv = [CURL, "-q", "--silent", "--show-error", "--max-redirs", "0",
+            "--proto", "=http,https", "--connect-timeout", str(int(timeout)),
+            "--max-time", str(int(total)), "--max-filesize", str(max_bytes), "-A", USER_AGENT,
+            "-H", "Accept: audio/*,video/*;q=0.9,*/*;q=0.5", "-H", "Accept-Encoding: identity",
+            "-o", dest, "--write-out", "%{http_code}\n%{content_type}\n%{redirect_url}", url]
+    try:
+        proc = runner(argv, timeout=total + 15)
+    except (TimeoutExpired, OSError):
+        raise FetchError("fetch_failed")
+    if proc.returncode == 63:
+        raise FetchError("too_large")
+    if proc.returncode != 0:
+        raise FetchError("fetch_failed")
+    parts = (proc.stdout or "").split("\n")
+    try:
+        status = int(parts[0])
+    except (ValueError, IndexError):
+        raise FetchError("fetch_failed")
+    ctype = parts[1] if len(parts) > 1 else ""
+    location = parts[2].strip() if len(parts) > 2 and parts[2].strip() else None
+    return status, ctype, location
+
+
+def fetch_media(url: str, dest: str, *, timeout: float = 20, max_bytes: int = MEDIA_MAX_BYTES,
+                total: float = MEDIA_TOTAL_SECONDS, max_redirects: int = 5,
+                allow_private: bool = False, opener: Optional[Callable] = None,
+                resolver: Callable = _resolve, runner: Callable = default_runner,
+                clock: Callable = time.monotonic) -> str:
+    """Download one audio (or video) file into `dest` under the page fetch's rules: http(s)
+    only, every hop's address checked, verified TLS (curl on a cert-chain failure, never
+    unverified), a size cap and a whole-download deadline. Returns the final link.
+    A partial file is removed on failure."""
+    get = opener if opener is not None else _open_stream
+    use_curl = False
+    current = url
+    try:
+        for _hop in range(max_redirects + 1):
+            current = wire_url(current)
+            check_url(current, allow_private, resolver)
+            if not use_curl:
+                try:
+                    resp = get(current, timeout)
+                except FetchError:
+                    raise
+                except (urllib.error.URLError, ssl.SSLError, http.client.HTTPException, OSError) as e:
+                    if not _is_cert_error(e):
+                        raise FetchError("fetch_failed")
+                    use_curl = True
+                except ValueError:
+                    raise FetchError("bad_url")
+            if use_curl:
+                status, ctype, location = _curl_media(current, dest, timeout, max_bytes, total, runner)
+                if 300 <= status < 400 and location:
+                    current = urljoin(current, location)
+                    continue
+                if status >= 300:
+                    raise FetchError("http_error")
+                if not is_media_type(ctype):
+                    raise FetchError("unsupported_content")
+                return current
+            try:
+                status = getattr(resp, "status", None) or resp.code
+                headers = resp.headers
+                location = headers.get("Location")
+                if 300 <= status < 400 and location:
+                    current = urljoin(current, location)
+                    continue
+                if status >= 300:
+                    raise FetchError("http_error")
+                if not is_media_type(headers.get("Content-Type") or ""):
+                    raise FetchError("unsupported_content")
+                length = headers.get("Content-Length")
+                try:
+                    if length is not None and int(length) > max_bytes:
+                        raise FetchError("too_large")
+                except ValueError:
+                    pass
+                try:
+                    _stream_to(resp, dest, max_bytes, clock, total)
+                except (OSError, http.client.HTTPException, ssl.SSLError):
+                    raise FetchError("fetch_failed")
+                return current
+            finally:
+                close = getattr(resp, "close", None)
+                if close:
+                    close()
+        raise FetchError("fetch_failed")
+    except BaseException:
+        try:
+            os.unlink(dest)
+        except OSError:
+            pass
+        raise

@@ -223,6 +223,7 @@ struct GlassChipButton: View {
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(title ?? help)
         .onHover { hovered = $0 }
     }
 }

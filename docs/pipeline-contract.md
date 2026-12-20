@@ -92,7 +92,9 @@ article text came from the built-in fallback), `text_truncated`,
 "Where we are today" was not one of the five words, or no such page exists),
 `enrichment_dropped` (the extra facts could not be read; the note is filed without
 them), `source_text_not_saved` (an article's full text could not be written beside
-the note; the note carries no link to it), plus the yt-dlp ones under Tool update.
+the note; the note carries no link to it), `audio_not_transcribed` (an article page carried
+its own audio but it was not transcribed; the note says why under Source details), plus the
+yt-dlp ones under Tool update.
 
 ## Article reading limit
 
@@ -107,6 +109,23 @@ request is retried hop by hop through `/usr/bin/curl`. Claude reads an article
 with no tools and an empty working directory (`--tools ""`): the page is
 untrusted text. Any `scheme://` link other than `http(s)` and `file` is
 `bad_url`.
+
+## Audio on an article page
+
+A page that carries its own audio — a podcast episode on a newsletter post, an
+`og:audio` tag or an `<audio>` element (`magpie/page_audio.py`, the first one found) —
+is heard as well as read. After the text is extracted, still in the `extracting` stage
+(progress messages say "downloading the audio" and "transcribing"), `fetch.fetch_media`
+downloads the file under the page fetch's rules (http(s), every redirect hop's address
+checked, verified TLS with the curl fallback, an `audio/*`, `video/*` or octet-stream
+type, at most 600 MB and 30 minutes); ffmpeg opens it with `media_input.audio_guard_args()`
+(local file, audio containers only) and `mw` transcribes it with the local model, exactly
+as a video. The transcript follows the article text in what Claude reads, under one
+heading, and is kept under `## Audio transcript` in the note's source text file; the
+audio link itself is never stored. Any failure (no tools, a cloud model, a refused
+download, no speech) files the article from its text alone with the warning
+`audio_not_transcribed` and an `Audio:` line under Source details. A YouTube player
+embedded on a page is not followed.
 
 ## Video ingest from a local file
 
@@ -411,8 +430,10 @@ Then `# <title>`, then the sections `## Summary`,
 understanding gave them — `## In detail` (one `### <heading>` per part of the
 item, in its order), `## What we could try` and `## Caveats`, then (videos)
 `## What the video shows`, then `## Source details`, in that order, and last the generated `magpie:topics` block (a `## Topics` list of
-relative links to the topic pages). AI Corporate's five fixed topics (another knowledge base
-has its own, see Knowledge bases):
+relative links to the topic pages). `source` (and the `Link:` / `Requested link:` details) is the
+link with credential query parameters, userinfo, credential fragment parameters and tracking
+parameters removed (`magpie.links`); the page itself is fetched through the original link.
+AI Corporate's five fixed topics (another knowledge base has its own, see Knowledge bases):
 `models-and-open-source-migration`, `costs-and-invoices`, `automation`,
 `skills-technical`, `skills-business`.
 

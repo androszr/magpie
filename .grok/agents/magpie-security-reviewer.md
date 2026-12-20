@@ -1,6 +1,6 @@
 ---
 name: magpie-security-reviewer
-description: "Security review of a magpie diff — who can reach it, what it trusts, where secrets live, and whether the change opened a door that was shut. Returns BLOCK/WARN/NOTE findings and a verdict. Audit-only; never edits code."
+description: "Security-focused review of a magpie diff — auth flows, cookie flags, allowlist bypass, CSP and header regressions, secret leakage into the client bundle, injection, rate-limit gaps, dependency risk. Returns BLOCK/WARN/NOTE findings and a verdict. Audit-only; never edits code."
 model: grok-4.6
 ---
 

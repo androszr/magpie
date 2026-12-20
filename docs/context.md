@@ -78,6 +78,16 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   fallback), then `magpie.understand` (mission + `prompts/understand.md`, Claude
   with no tools and an empty cwd, JSON validated and repaired in code, one
   retry, `MAX_CLAUDE_CHARS` truncation) and files through `magpie.kb`.
+  Links are scrubbed by `magpie.links.scrub_url` (secret query parameters, userinfo, credential
+  fragment parameters, tracking tags) before anything is persisted: the page is fetched through the
+  original link, the note's `source` and `Link:` details carry the tidied one, `kb.render_note`
+  scrubs again as a backstop and `kb_db.source_key` scrubs before comparing.
+  Audio on an article page (2026-12-20, direct request): `magpie.page_audio` finds the page's
+  own audio (`og:audio`, else the first `<audio>`), `fetch.fetch_media` downloads it under the
+  same guard (600 MB, 30 min), and the video path's `transcribe` writes it down with the local
+  model (ffmpeg's input guard is `media_input.audio_guard_args()`); the transcript joins the
+  text Claude reads and the source text file. Failure never fails the article
+  (`audio_not_transcribed`). Contract: `docs/pipeline-contract.md`, "Audio on an article page".
 - `magpie.youtube` (2026-12-19, plan
   `goals/2026-12-19-magpie-foundation/plans/05-youtube-download.md`): downloads
   one video through yt-dlp in Dark Army's scouting reader's order (2026-12-19): signed
@@ -255,8 +265,8 @@ steps plug in the article and video ingesters) → `magpie.progress.Emitter`
   only the latest generation lands; a question runs only on Return, one at a time. No web view:
   `NoteDocument` turns a note's text into blocks drawn as native text; `LinkRouter` lets only
   http(s) out to the browser and relative links that stay inside the knowledge base. The window
-  reads note files itself (at most 2 MB). Models decode tolerantly. Four `library_*` events,
-  local only, never a query, question, title or path.
+  reads note files itself (at most 2 MB). Models decode tolerantly. Six `library_*` events,
+  local only, never a query, question, title or path. Reading aids (plan `library-reading-conveniences`): ⌘F focuses search, `SearchHighlight` marks the listing's words in rows and the reader, `NoteImages` + `FrameViewer` enlarge a frame with previous/next, `LinkRouter.transcriptPath` gates the Transcript button.
   Inbox (plan `dark-army:plans/2026-12-19-magpie-on-the-phone.md`, 2026-12-19): links from
   outside the popover (Dark Army's phone) arrive through `magpie enqueue` (`magpie.inbox`), which
   writes one `0600` JSON file per link into `<settings folder>/inbox` (`MAGPIE_INBOX`). The app's

@@ -27,6 +27,36 @@ final class NoteDocumentTests: XCTestCase {
         ])
     }
 
+    func testSplitFramesLiftsOnlyTheEveryFrameSection() {
+        let blocks = NoteDocument.parse("## Summary\nHi\n## Every frame\n- **[00:03]** ![00:03](t/f1.jpg)\n## Topics\nA")
+        let split = NoteDocument.splitFrames(blocks)
+        XCTAssertEqual(split.body, [
+            .heading(level: 2, inlines: [text("Summary")]), .paragraph(inlines: [text("Hi")]),
+            .heading(level: 2, inlines: [text("Topics")]), .paragraph(inlines: [text("A")]),
+        ])
+        XCTAssertEqual(split.frames, [.bullet(inlines: [.bold("[00:03]")]), .image(alt: "00:03", target: "t/f1.jpg")])
+    }
+
+    func testSplitFrameIndicesKeepPositionsInTheWholeNote() {
+        let blocks = NoteDocument.parse("## Summary\nHi\n## Every frame\n![a](t/a.jpg)\n![b](t/b.jpg)\n## Topics\nA")
+        let split = NoteDocument.splitFrameIndices(blocks)
+        XCTAssertEqual(split.body, [0, 1, 5, 6])
+        XCTAssertEqual(split.frames, [3, 4])
+    }
+
+    func testSplitFramesLeavesAnArticleWhole() {
+        let blocks = NoteDocument.parse("## Summary\nHi\n## Key points\n- One")
+        let split = NoteDocument.splitFrames(blocks)
+        XCTAssertEqual(split.body, blocks)
+        XCTAssertTrue(split.frames.isEmpty)
+    }
+
+    func testSplitFramesAtTheEndRunsToTheLastBlock() {
+        let split = NoteDocument.splitFrames(NoteDocument.parse("## A\n## Every frame\n![x](t/f.jpg)"))
+        XCTAssertEqual(split.body, [.heading(level: 2, inlines: [text("A")])])
+        XCTAssertEqual(split.frames, [.image(alt: "x", target: "t/f.jpg")])
+    }
+
     func testBulletWithAPictureMidLineStaysText() {
         XCTAssertEqual(NoteDocument.parse("- see ![a](b.jpg) here"),
                        [.bullet(inlines: [text("see !"), .link(label: "a", target: "b.jpg"), text(" here")])])
