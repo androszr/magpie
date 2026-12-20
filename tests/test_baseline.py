@@ -298,7 +298,8 @@ class RunTests(Base):
         with mock.patch.object(baseline, "write_baseline", side_effect=OSError("disk full")):
             code, lines, *_ = self.go(UNDERSTANDING, VALID)
         self.assertEqual((code, lines[-1]["error"]), (1, "kb_write_failed"))
-        note = [n for n in os.listdir(os.path.join(self.kb, "notes")) if n.endswith(".md")][0]
+        note = [n for n in os.listdir(os.path.join(self.kb, "notes"))
+                if n.endswith(".md") and not n.endswith(".transcript.md")][0]
         self.assertIn(note, Path(self.kb, "index.md").read_text(encoding="utf-8"))
 
     def test_unexpected_crash_is_still_counted(self):
