@@ -2,8 +2,7 @@
 
 Every case runs the guard as a subprocess against text files in a temp
 directory, through its path arguments — the real config files are never
-written. The one no-argument case reads the real tree and must stay green; it is
-skipped when the repo has no `ios/` folder.
+written. The one no-argument case reads the real tree and must stay green.
 """
 
 import os
@@ -14,7 +13,6 @@ import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO_ROOT, 'scripts', 'check-keychain-group.py')
-HAS_IOS_TREE = os.path.isdir(os.path.join(REPO_ROOT, 'ios'))
 TOKEN = '$(KEYCHAIN_ACCESS_GROUP)'
 SKIP_LINE = 'keychain-group: skipped (no ios/ app in this tree)'
 
@@ -98,7 +96,6 @@ class CheckKeychainGroupTests(unittest.TestCase):
         self.assertEqual(len(self.errors(result)), 1, result.stdout)
         self.assertIn(paths[3], result.stdout)
 
-    @unittest.skipUnless(HAS_IOS_TREE, 'no ios/ folder in this repo; the real-tree check has nothing to read')
     def test_no_arguments_checks_the_real_tree_and_passes_silently(self) -> None:
         result = run()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
